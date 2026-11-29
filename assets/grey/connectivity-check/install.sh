@@ -283,8 +283,9 @@ echo "   ${#NAMES[@]} names in ${#ZONES[@]} zones: ${ZONES[*]}"
 echo "   HTTPS: $HTTPS"
 
 say "1. Packages"
-pkgs=(bind9 bind9-dnsutils nginx curl openssl)
-[[ "$HTTPS" == "yes" ]] && pkgs+=(certbot)
+# certbot is installed even with HTTPS="no". HTTPS gets turned on later, when this server already uses
+# range DNS (to find ca.lab) and can no longer reach Ubuntu's package servers.
+pkgs=(bind9 bind9-dnsutils nginx curl openssl certbot)
 run apt-get update
 run apt-get install -y "${pkgs[@]}"
 

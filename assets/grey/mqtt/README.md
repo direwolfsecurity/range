@@ -20,7 +20,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | Ubuntu Server 24.04 VM | 1 CPU, 1 GB RAM, 10 GB disk is plenty. A static address. |
 | Address | Proposed: **172.16.11.83** on GREY (VLAN 110). "83" to match port 1883. Not final until `network\registry.csv` exists. |
 | DNS name | **`mqtt.lab`**, registered on the grey registrar (step 3). Tiles use the name, never the address. |
-| Internet, for the first setup | To install the Mosquitto package. Not needed afterwards. |
+| Internet, for the first setup | For `git clone` and the Mosquitto package. Not needed afterwards. See "DNS" below. |
 
 The tiles must be able to reach GREY, and the city Wi-Fi must hand out a range DNS resolver, or `mqtt.lab` will not resolve on the tiles.
 
@@ -38,6 +38,21 @@ Every tile uses the same topic layout. `<tile>` is the tile type, `<id>` is its 
 
 For example, the first intersection is `cybercity/intersection/1/state`, and its login in secure mode is `intersection-1`.
 The full standard, with each tile's JSON and commands, is written up with the tiles in the Cyber City project.
+
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Steps 1 and 2 (the first `--go`) | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `git clone` and `apt` (Mosquitto) |
+| Right after step 2, and from then on | `172.16.11.10`, the range resolver | Range names, like every range server: `syslog.lab` for its logs, and `dig mqtt.lab` in step 3. |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a VM:** change the address under `nameservers:` in the file in `/etc/netplan/`, then `sudo netplan apply`.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
 
 ## 1. Get the files
 
@@ -62,6 +77,8 @@ and prints them **once**, even in open mode, so they are ready when you switch t
 Only the password hashes are kept on the server (`/etc/mosquitto/passwd`). No password is ever stored in plain text or in this repo.
 
 The script is safe to run again. Before it replaces a file, it copies the old one to `/var/backups/direwolf-mqtt/<date>/`.
+
+**Now switch the VM's DNS to `172.16.11.10`** (see the DNS section above). Later `--go` runs need no internet.
 
 ## 3. Give it its DNS name
 

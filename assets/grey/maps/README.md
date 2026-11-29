@@ -136,7 +136,8 @@ cd assets/grey/maps
 ```
 
 This downloads only the maps folder (plus the license and README files above it), not the whole range repo.
-Keep the folder on the VM: `install.sh` uses it again for re-runs and the status check. To get updates later: `cd ~/range && git pull`.
+Keep the folder on the VM: `install.sh` uses it again for re-runs and the status check. To get updates later: `cd ~/range && git pull`
+(it needs internet DNS; once the VM is on GREY, see "Updating the map").
 
 Already cloned the whole repo? Trim it in place: `cd ~/range && git sparse-checkout set assets/grey/maps`.
 
@@ -233,6 +234,8 @@ sudo shutdown -h now
 
 This writes the static address 172.16.11.60/24, gateway 172.16.11.254, DNS 172.16.11.10, NTP 172.16.11.123,
 and sets the host name to `maps`. It does not apply the change while you are connected, so you are not cut off.
+This is the DNS switch for this VM: steps 1 to 7 use your home network's DNS (DHCP), and from here on it uses the
+range resolver 172.16.11.10, which knows range names but not the internet.
 The old DHCP settings are kept in `/var/backups/direwolf-maps/netplan/`.
 
 From here the VM has no working network at home. That is expected.
@@ -332,12 +335,14 @@ They use HTTPS, so this needs a certificate from the range CA (grey asset #5) an
 OpenStreetMap changes every day. Once a year (summer) is plenty.
 
 1. Add a new 1.2 TB build disk (scsi2) in Proxmox, raise the VM to 16 cores and 64 GB RAM.
-2. Move it back to the classroom LAN, or give it a second NIC there.
+2. Move it back to the classroom LAN, or give it a second NIC there. It needs internet DNS again: the step 8 settings point it
+   at 172.16.11.10, which can't find the download sites. Put the DHCP settings back: move the files in
+   `/var/backups/direwolf-maps/netplan/` back to `/etc/netplan/`, move `60-direwolf-grey.yaml` out, then `sudo netplan apply`.
 3. In the VM: `sudo bash install.sh --rebuild-tiles --go`. It formats the new blank disk, then builds.
 4. Repeat steps 6 to 8.
 
 To move to newer Planetiler, TileServer GL or Node.js versions, change the version and SHA-256 lines in `maps.conf`
-and run `sudo bash install.sh --go`. The programs step notices the new version and installs it; then run
+and run `sudo bash install.sh --go` while the VM has internet DNS (as in step 2 above). The programs step notices the new version and installs it; then run
 `sudo bash install.sh --step service --go` to restart the server on it. Do the small test build first.
 
 ## Troubleshooting

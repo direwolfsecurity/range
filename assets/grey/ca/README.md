@@ -35,12 +35,34 @@ cd assets/grey/ca
 A CA is light work, so an unprivileged container from the Ubuntu 24.04 template fits well.
 
 - **Address and gateway:** set them in Proxmox (container > Network > eth0: `172.16.11.20/24`, gateway `172.16.11.254`). Do not use netplan.
-- **DNS server:** set it in Proxmox (container > DNS). Use a working server while installing, then `172.16.11.10`.
+- **DNS server:** set it in Proxmox (container > DNS). Which server, and when: see the next section.
   The CA does not depend on it for ACME checks: the service always asks `RESOLVER` from `ca.conf`.
 - **The template is small.** As root, first: `apt update && apt install -y git sudo`.
 - **Ports 80 and 443:** the CA runs as the `step` user, not root. Its service is allowed to use port 443 (`CAP_NET_BIND_SERVICE`), which works in unprivileged containers.
 - **Back it up.** Turn on Proxmox backups (or take a snapshot) for this container. If the CA is lost, every client must trust a new root.
 - Start it on boot (Options > Start at boot).
+
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Getting the files, and step 1 (the first `--go`) | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `git clone`, `apt`, and Smallstep's package repository |
+| Right after step 1, and from then on | `172.16.11.10`, the range resolver | `install.sh --check` and `dig ca.lab` (step 3). The ACME checks themselves always ask `RESOLVER`, whatever this box uses. |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a Proxmox container:** pve5 > the container > DNS > edit **DNS servers**, then **Reboot** the container.
+Proxmox writes `/etc/resolv.conf` each time the container starts.
+
+**On a VM:** change the address under `nameservers:` in the file in `/etc/netplan/`, then `sudo netplan apply`.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
+
+**Other machines need the same order.** A server that gets a certificate (step 5) installs certbot on internet DNS,
+then switches to range DNS before it runs certbot, because certbot must find `ca.lab`. The same goes for a Linux client
+in step 4 that still needs `libnss3-tools`: install it first, then switch.
 
 ## 1. Install
 
@@ -63,6 +85,8 @@ ACME and `--issue` (step 5) work without it.
 
 The script is safe to run again. It never makes a second CA over the first one.
 To change a setting, edit `ca.conf` and run `--go` again.
+
+**Now switch this server's DNS to `172.16.11.10`** (see the DNS section above). Running `--go` again later needs no internet: the packages are already installed.
 
 ## 2. What is secret, and where it is
 
@@ -91,7 +115,7 @@ Check from any range machine: `dig ca.lab` answers `172.16.11.20`, and `http://c
 
 ## 4. Trust the root on clients
 
-Every client needs the root certificate once. The download page `http://ca.lab/` has it in every format, plus install scripts.
+Every client needs the root certificate once, and must use range DNS to get it (it comes from `ca.lab`). The download page `http://ca.lab/` has it in every format, plus install scripts.
 That page is plain HTTP on purpose: a machine can't check HTTPS before it trusts the root. That is also how real bootstrapping works,
 and why the **fingerprint check** matters. Anyone who can tamper with traffic on GREY could hand out their own root instead (a good lab).
 The scripts refuse a root whose fingerprint does not match. They check it one of two ways:
@@ -121,10 +145,11 @@ The microcontroller lines follow each board's documented TLS calls. They have no
 ## 5. Get certificates
 
 **With ACME (servers that can run certbot).** The server must trust the root first (step 4), its name must point to it in range DNS,
-and the CA must be able to reach it on port 80.
+the CA must be able to reach it on port 80, and the server itself must use range DNS (certbot has to find `ca.lab`).
 
 ```bash
-sudo apt install -y certbot
+sudo apt install -y certbot      # while this server still has internet DNS
+# now switch this server's DNS to 172.16.11.10, then:
 sudo certbot certonly --standalone -d myserver.lab --server https://ca.lab/acme/acme/directory \
     --agree-tos --register-unsafely-without-email
 ```
@@ -163,6 +188,7 @@ the download page, what `ca.lab` points to, and the clock.
 | `step-ca` won't start | `sudo journalctl -u step-ca -n 30`. Port 443 already in use? `sudo ss -ltnp \| grep :443`. |
 | certbot: "certificate verify failed" talking to the CA | That machine does not trust the root yet. Step 4, then run certbot again. |
 | certbot: "Connection refused" or "Timeout during connect" | The CA could not reach the server on port 80 by its name. `dig <name> @172.16.11.10` must give the server's address, and port 80 must be open and free (stop the web server, or use `--webroot`). |
+| certbot or curl: "Could not resolve host: ca.lab" | That machine still uses internet DNS. Switch it to `172.16.11.10`. |
 | certbot: "NXDOMAIN" or "no such host" | The name is not in range DNS yet. Register it (step 3 shows how) and wait a minute. |
 | Browser says the certificate is not yet valid, or expired | Wrong clock on the browser's machine or on the CA. Check `date` on both. |
 | Firefox does not trust range sites | Restart Firefox, then look at `about:policies`. On Linux, run the install script again after installing Firefox. |

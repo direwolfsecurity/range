@@ -50,6 +50,10 @@ python3 core-check.py
 
 Later, to get the newest version: `cd ~/range && git pull`.
 
+`git clone` and `git pull` need real internet DNS on the Kali desktop. The range resolver (172.16.11.10) knows only range names,
+so it can't find `github.com`. The board itself does not care which DNS Kali uses: it asks every grey server by its address.
+Most of the time Kali should use `172.16.11.10`, so that `whois`, `dig` and the browser see the range the way students do.
+
 | Option | What it does |
 |---|---|
 | `-v` | Show the detail line for every check (serials, fingerprint, who whois says owns the resolver ...). |

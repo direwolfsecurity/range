@@ -57,12 +57,29 @@ whois.lab. After that, `whois 192.168.103.5` and `whois shop.com` work with no o
 
 Try it on any PC with Python, no install: `python whoisd.py --query 192.168.204.77` (Windows: `py`).
 
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Steps 1 to 3 | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `apt` and `git clone` |
+| Right after step 3, and from then on | `172.16.11.10`, the range resolver | Domain questions: whois.lab asks the registrar at `http://nic.lab` for every domain (`whois shop.com`). The DNS lines of `--check` too (they use this box's own DNS). Address and AS questions work either way. |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a Proxmox container:** pve5 > the container > DNS > edit **DNS servers**, then **Reboot** the container.
+Proxmox writes `/etc/resolv.conf` each time the container starts.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
+
 ## Build it
 
 ### 1. Container
 
 On pve5: Ubuntu 24.04 template, unprivileged, 1 core, 256 MB RAM, 4 GB disk. Network: GREY bridge, VLAN 110,
-static `172.16.11.43/24`, gateway `172.16.11.254`. DNS `172.16.11.10`. Start at boot. Log in as root:
+static `172.16.11.43/24`, gateway `172.16.11.254`. DNS: a real internet DNS server for now, not `172.16.11.10` yet
+(see the DNS section above). Start at boot. Log in as root:
 
 ```
 apt update && apt install -y git sudo
@@ -88,6 +105,8 @@ It makes a `whoisd` user and a `direwolf-whois` service. The service is not root
 use ports 43 and 80. The program and a copy of the registry go to `/opt/direwolf-whois`, settings to `/etc/direwolf-whois`.
 At the end every line of the check should say `ok`. The DNS lines say `WAIT` until steps 4 and 5.
 
+**Now switch the container's DNS to `172.16.11.10`** (see the DNS section above). Later `--go` runs need no internet.
+
 ### 4. Register the name (on root-a)
 
 The registrar's own setup pointed `whois.lab` at root-a. Move it here:
@@ -101,7 +120,8 @@ sudo registrar-apply
 
 ### 5. The real whois names (on check.lab)
 
-So plain `whois` works with no `-h` (see above). On the connectivity-check server:
+So plain `whois` works with no `-h` (see above). On the connectivity-check server.
+Its `git pull` needs internet DNS for a few minutes: switch check.lab's DNS, pull, switch back to `172.16.11.10`, then run the rest.
 
 ```
 cd ~/range && git pull && cd assets/grey/connectivity-check
@@ -126,7 +146,8 @@ The registrar changed in step 4 (and 5), so save greyctl's `zero` snapshot again
 
 1. Edit `network/registry/registry.csv` (on your PC, in the repo) and check it: `python registry.py`.
 2. Commit and push.
-3. On whois.lab: `cd ~/range && git pull && cd assets/grey/whois && sudo bash install.sh --go`
+3. On whois.lab, with internet DNS for a few minutes: `cd ~/range && git pull`.
+   Switch back to `172.16.11.10`, then `cd assets/grey/whois && sudo bash install.sh --go`.
 
 ## Exercise teams (the overlay)
 

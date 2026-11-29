@@ -53,17 +53,35 @@ in `names.conf` gets "no such name". That is how the range's pretend internet wo
 | Address | **172.16.11.30** on GREY (VLAN 110). Not final until `network\registry.csv` exists. |
 | DNS name | **`check.lab`**, registered on the grey registrar (step 3). |
 | The root DNS servers and registrar | `../root-dns/`, with the registrar selling `com` and `org` (the default). |
-| Package access while installing | BIND and nginx (and certbot for HTTPS). A local mirror works. |
+| Package access while installing | BIND, nginx and certbot. certbot is installed even with HTTPS off, so step 5 works later without internet. A local mirror works. |
 
 ## Proxmox containers (LXC) instead of VMs
 
 - **Address and gateway:** set them in Proxmox (container > Network > eth0: `172.16.11.30/24`, gateway `172.16.11.254`). Do not use netplan.
-- **DNS server:** set it in Proxmox (container > DNS): a working server while installing, then `172.16.11.10`.
+- **DNS server:** set it in Proxmox (container > DNS). Which server, and when: see the next section.
 - **The template is small.** As root, first: `apt update && apt install -y git sudo`.
 - **Port 53:** Ubuntu's `systemd-resolved` holds 127.0.0.53. BIND here listens only on the container's real address and 127.0.0.1, so they do not clash.
   If you change the container's address, run `--go` again.
 - **AppArmor:** BIND's profile may not load inside an unprivileged container. That is fine.
 - Start it on boot (Options > Start at boot).
+
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Getting the files, and step 1 (the first `--go`) | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `git clone`, and `apt` for BIND, nginx and certbot |
+| Right after step 1, and from then on | `172.16.11.10`, the range resolver | Step 5: it downloads the root from `ca.lab` and runs certbot against it. (`--check` asks the resolver directly, so it works either way.) |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a Proxmox container:** pve5 > the container > DNS > edit **DNS servers**, then **Reboot** the container.
+Proxmox writes `/etc/resolv.conf` each time the container starts.
+
+**On a VM:** change the address under `nameservers:` in the file in `/etc/netplan/`, then `sudo netplan apply`.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
 
 ## 1. Install
 
@@ -76,6 +94,8 @@ It builds one DNS zone for each domain in `names.conf`, the check pages, and an 
 Safe to run again. Files it replaces are first copied to `/var/backups/direwolf-check/<date>/`.
 
 The status check at the end will say "resolver: nothing" for every name until step 3 is done. That is expected.
+
+**Now switch this server's DNS to `172.16.11.10`** (see the DNS section above). Later `--go` runs, HTTPS in step 5 included, need no internet.
 
 ## 2. Settings (`check.conf`)
 
@@ -158,7 +178,8 @@ archive.ubuntu.com              172.16.11.40     # for example, a package mirror
 ```
 
 `check` means this server, `ntp` means `NTP_IP`, or give an address. A name can start with `*.` to cover everything under it.
-After a change, run `sudo bash install.sh --go`. If the change adds a **new domain**, run `--registrar` again and do step 3 for the new line.
+After a change, run `sudo bash install.sh --go`. If you made the change in the repo, `git pull` it here first,
+with internet DNS for a few minutes (see the DNS section). If the change adds a **new domain**, run `--registrar` again and do step 3 for the new line.
 Range names (`.lab`) do not go here: register them on the registrar with `add-a`.
 
 ## Check it
@@ -180,6 +201,7 @@ It shows the services and ports, every name as this server answers it and as the
 | Windows opens a browser to `msftconnecttest.com/redirect` | It got the wrong text. Run `curl.exe http://www.msftconnecttest.com/connecttest.txt` on it. |
 | A phone shows a sign-in pop-up | It can't reach this server, or the range Wi-Fi hands out a resolver that is not the range one. |
 | `named` will not start | `sudo journalctl -u named -n 30`. Did the address change? Run `--go` again. |
+| HTTPS: "Could not download http://ca.lab/root_ca.crt" | This server still uses internet DNS, so it can't find `ca.lab`. Switch it to `172.16.11.10`. |
 | HTTPS: certbot fails | Read the CA's troubleshooting table (`../ca/`). Most often step 3 is missing for one name, or this server does not trust the root. |
 
 Logs: nginx in `/var/log/nginx/access.log` (every check from every machine, handy to see who is on the range). BIND logs to the journal.
