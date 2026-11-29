@@ -57,6 +57,17 @@ die()  { echo -e "\e[1;31m[x]\e[0m $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "Run as root (sudo)."
 [[ -n "$ROOT1_IP" && -n "$ROOT2_IP" ]] || die "Set ROOT1_IP and ROOT2_IP (edit the script or use flags)."
 
+# Check each address before writing anything. A typo like 172.16.11 (three numbers)
+# would otherwise end up in the config and the DNS server would refuse to start.
+is_ipv4() {
+  local ip="$1" part parts
+  [[ "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+  IFS='.' read -r -a parts <<<"$ip"
+  for part in "${parts[@]}"; do (( 10#$part <= 255 )) || return 1; done
+}
+is_ipv4 "$ROOT1_IP" || die "--root1-ip '$ROOT1_IP' is not a full IPv4 address (it needs four numbers, like 172.16.11.11)."
+is_ipv4 "$ROOT2_IP" || die "--root2-ip '$ROOT2_IP' is not a full IPv4 address (it needs four numbers, like 172.16.11.12)."
+
 R1="${ROOT1_NAME%.}."; R2="${ROOT2_NAME%.}."
 
 # --serve: turn "a,b" into a list and check each one looks like a network (1.2.3.0/24).
