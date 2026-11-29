@@ -19,11 +19,12 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the script. Dire Wolf Security
 | check.lab | 172.16.11.30 | name; the real-world check names (msftconnecttest, gstatic, apple, firefox, gnome ...) resolve to it; all 11 OS "am I online?" pages answer correctly |
 | whois.lab | 172.16.11.43 | name; whois on port 43; RDAP; `whois.arin.net` and friends point to it |
 | geoip.lab | 172.16.11.50 | name; `/whoami` knows where you are; the databases download; the geoipupdate endpoint answers |
+| maps.lab | 172.16.11.60 | name (a warning with the registrar line if `maps.lab` is not registered); `/health`; a world tile; a street-level PNG and a vector tile over the test point (Monaco) |
 
 Then a **live DNS walk**: it asks root-a directly and follows the referrals by hand (no resolver, no cache),
 once for a name (`whois.lab`) and once backwards for an address (`172.16.11.30` → `check.lab` via `arpa`).
 
-Not checked yet: the NTP/time server (add it when it is built), MQTT and the map server.
+Not checked yet: the NTP/time server (add it when it is built) and MQTT.
 
 ### What the words mean
 
@@ -84,4 +85,5 @@ in the room, paste it into `CA_FINGERPRINT` and the check fails if the CA ever h
 | reverse-dns: `PTR via resolver ... the resolver is the problem` | Reverse DNS has the answer, but the resolver does not pass it on. Its Unbound is still on an older config, or it remembers an old "no such name". | On the resolver, re-run `set-root-hints-ubuntu.sh` (it restarts Unbound and clears its memory). |
 | reverse-dns: `reverse DNS itself has no PTR` | The reverse DNS server is missing that address. | On rdns: `sudo bash install.sh --check`, then `--go` again. |
 | ca.lab: `short-lived cert (N h left, renews itself)` | Normal. step-ca gives its own HTTPS certificate a 24-hour life and renews it by itself. It only warns when under an hour is left. | Nothing. |
+| maps.lab: `name: maps.lab is not registered yet` | The map server works by IP, but its name is not on the registrar. | On root-a: `sudo -u www-data php /opt/registrar/cli.php add-a maps.lab 172.16.11.60`, then `sudo registrar-apply`. |
 | whois.lab: `whois.arin.net & co ... not yet` | check.lab knows the names, but the registrar does not send those domains to check.lab yet. | On check: `sudo bash install.sh --registrar`. Run the lines it prints on root-a ("already registered" lines are fine), then `sudo registrar-apply`. On the resolver: `sudo unbound-control flush_zone arin.net` (and ripe.net, iana.org), or wait 5 minutes. |

@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import random
@@ -51,6 +52,7 @@ CA_IP = "172.16.11.20"             # ca.lab
 CHECK_IP = "172.16.11.30"          # check.lab
 WHOIS_IP = "172.16.11.43"          # whois.lab
 GEOIP_IP = "172.16.11.50"          # geoip.lab
+MAPS_IP = "172.16.11.60"           # maps.lab (offline map tiles)
 
 ROOT_A_NAME = "a.root-servers.net"
 ROOT_B_NAME = "b.root-servers.net"
@@ -60,6 +62,12 @@ CA_NAME = "ca.lab"
 CHECK_NAME = "check.lab"
 WHOIS_NAME = "whois.lab"
 GEOIP_NAME = "geoip.lab"
+MAPS_NAME = "maps.lab"
+
+# The map check asks for one street-level tile over this point (TEST_LAT/TEST_LON in maps.conf).
+MAP_TEST_LAT = 43.7384             # Monaco
+MAP_TEST_LON = 7.4246
+MAP_STYLE = "osm-bright"           # DEFAULT_STYLE in maps.conf
 
 # TLDs the two roots host for the registrar (setup-registrar.sh --tlds).
 TLDS = ["com", "net", "org", "edu", "gov", "lab"]
@@ -672,6 +680,63 @@ def test_geoip(asset: Asset) -> list[Check]:
     return checks
 
 
+# ---- map tiles ----------------------------------------------------------------
+def tile_for(lat: float, lon: float, zoom: int) -> tuple[int, int]:
+    """Which map tile (x, y) covers this point at this zoom (the standard web map grid)."""
+    n = 2 ** zoom
+    x = int((lon + 180.0) / 360.0 * n)
+    lat_rad = math.radians(lat)
+    y = int((1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n)
+    return x, y
+
+
+def test_maps(asset: Asset) -> list[Check]:
+    checks: list[Check] = []
+
+    def name():
+        got = lookup_a(MAPS_NAME)
+        if MAPS_IP in got:
+            return "ok", f"{MAPS_NAME} -> {MAPS_IP}"
+        if not got:
+            return "warn", (f"{MAPS_NAME} is not registered yet. On root-a: cli.php add-a "
+                            f"{MAPS_NAME} {MAPS_IP}, then registrar-apply")
+        return "fail", f"{MAPS_NAME} -> {', '.join(got)} (want {MAPS_IP})"
+
+    def health():
+        start = time.monotonic()
+        reply = http_get(MAPS_IP, MAPS_NAME, "/health")
+        asset.ms = (time.monotonic() - start) * 1000
+        if reply.status == 200:
+            return "ok", "/health 200"
+        if reply.status == 503:
+            return "fail", "/health 503: still opening the tile file, wait 30 s"
+        return "fail", f"/health {reply.status} (502 = TileServer GL is not answering)"
+
+    def png(path: str, what: str):
+        def test():
+            reply = http_get(MAPS_IP, MAPS_NAME, path)
+            if reply.status == 200 and reply.body.startswith(b"\x89PNG"):
+                return "ok", f"{what}: {path} ({len(reply.body) // 1024} KB)"
+            return "fail", f"{path} -> {reply.status}"
+        return test
+
+    def vector():
+        x, y = tile_for(MAP_TEST_LAT, MAP_TEST_LON, 14)
+        path = f"/data/openmaptiles/14/{x}/{y}.pbf"
+        reply = http_get(MAPS_IP, MAPS_NAME, path)
+        if reply.status == 200 and reply.body:
+            return "ok", f"{path} ({len(reply.body) // 1024} KB)"
+        return "fail", f"{path} -> {reply.status}"
+
+    x, y = tile_for(MAP_TEST_LAT, MAP_TEST_LON, 14)
+    run("name", name, checks)
+    run("health", health, checks)
+    run("world tile", png("/0/0/0.png", "the whole world"), checks)
+    run("street tile", png(f"/styles/{MAP_STYLE}/14/{x}/{y}.png", "street level"), checks)
+    run("vector tile", vector, checks)
+    return checks
+
+
 def all_assets() -> list[Asset]:
     return [
         Asset("resolver", RESOLVER_IP, "public DNS (the 8.8.8.8)", 53, test_resolver),
@@ -683,6 +748,7 @@ def all_assets() -> list[Asset]:
         Asset(CHECK_NAME, CHECK_IP, "OS online checks", 80, test_check),
         Asset(WHOIS_NAME, WHOIS_IP, "whois + RDAP", 43, test_whois),
         Asset(GEOIP_NAME, GEOIP_IP, "GeoIP databases", 80, test_geoip),
+        Asset(MAPS_NAME, MAPS_IP, "offline map tiles", 80, test_maps),
     ]
 
 
