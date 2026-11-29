@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 
 # ----------------------------- EDIT THESE ------------------------------------
 # The addresses come from the asset READMEs (assets/grey/*) and the registry.
-RESOLVER_IP = "172.16.11.10"       # the range's public resolver ("8.8.8.8")
+RESOLVER_IP = "172.16.11.10"       # the range resolver: recursion from the range roots only, no internet
 ROOT_A_IP = "172.16.11.11"         # root DNS primary (also runs the registrar web site)
 ROOT_B_IP = "172.16.11.12"         # root DNS secondary
 RDNS_IP = "172.16.11.13"           # reverse DNS (a.in-addr-servers.arpa)
@@ -739,7 +739,7 @@ def test_maps(asset: Asset) -> list[Check]:
 
 def all_assets() -> list[Asset]:
     return [
-        Asset("resolver", RESOLVER_IP, "public DNS (the 8.8.8.8)", 53, test_resolver),
+        Asset("resolver", RESOLVER_IP, "range DNS, air-gapped", 53, test_resolver),
         Asset("root-a", ROOT_A_IP, "root DNS, primary", 53, root_tests(ROOT_A_IP)),
         Asset("root-b", ROOT_B_IP, "root DNS, secondary", 53, root_tests(ROOT_B_IP)),
         Asset(REGISTRAR_NAME, ROOT_A_IP, "domain registrar", 80, test_registrar),
