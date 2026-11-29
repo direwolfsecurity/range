@@ -69,8 +69,17 @@ Without internet, GPS is the only source and gets the `*`.
 ## Move it onto the range
 
 1. Take the Pi off the internet.
-2. Give it its range address. Dire Wolf uses 172.16.11.123 on the GREY network (VLAN 110), gateway 172.16.11.254.
+2. Give it its range address. Dire Wolf uses 172.16.11.123 on the GREY network (VLAN 110), gateway 172.16.11.254,
+   DNS 172.16.11.10. Everything before this step (packages, the clone, Leaflet, tuning) used internet DNS.
+   On Raspberry Pi OS (NetworkManager), list connections with `nmcli con show`, then for that connection:
+   `sudo nmcli con mod "<connection>" ipv4.method manual ipv4.addresses 172.16.11.123/24 ipv4.gateway 172.16.11.254 ipv4.dns 172.16.11.10 ipv4.ignore-auto-dns yes`
+   and `sudo nmcli con up "<connection>"`.
 3. Run `sudo bash install.sh --check`. The `GPS` line should get the `*` within a few minutes.
+
+On range DNS, `pool.ntp.org` points back at this Pi (the connectivity-check server answers that name with the time server).
+If `chronyc sources` lists the Pi's own address as a source, comment out the `pool` line in `/etc/chrony/chrony.conf`
+and run `sudo systemctl restart chrony`. GPS is the only source it needs.
+A later `git pull` or package install needs internet DNS again for a few minutes.
 
 ## Point clients at it
 

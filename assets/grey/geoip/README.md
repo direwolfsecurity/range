@@ -47,12 +47,29 @@ Meridian Global Telecom, because the registry says so. The whois server (`../who
 | `client/nginx-geoip2.conf`, `client/geoip-demo.php`, `client/GeoIP.conf.example` | nginx settings, a "Where am I?" PHP page, settings for the stock `geoipupdate` |
 | `web/index.html` | This server's home page |
 
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Steps 1 to 3 | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `apt`, `git clone`, and the one-time `mod_maxminddb` download in step 3 |
+| Right after step 3, and from then on | `172.16.11.10`, the range resolver | The name check in step 5 (`--check` looks up `geoip.lab` with this box's own DNS), and step 6 (HTTPS: the root from `ca.lab`, and certbot). |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a Proxmox container:** pve5 > the container > DNS > edit **DNS servers**, then **Reboot** the container.
+Proxmox writes `/etc/resolv.conf` each time the container starts.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
+
 ## Build it
 
 ### 1. Container
 
 On pve5: Ubuntu 24.04 template, unprivileged, 1 core, 512 MB RAM, 4 GB disk. Network: GREY bridge, VLAN 110,
-static `172.16.11.50/24`, gateway `172.16.11.254`. DNS `172.16.11.10`. Start at boot. Log in as root:
+static `172.16.11.50/24`, gateway `172.16.11.254`. DNS: a real internet DNS server for now, not `172.16.11.10` yet
+(see the DNS section above). Start at boot. Log in as root:
 
 ```
 apt update && apt install -y git sudo
@@ -76,9 +93,11 @@ sudo bash install.sh          # test mode: shows the plan, changes nothing
 sudo bash install.sh --go
 ```
 
-Run `--go` the first time while the container still has internet. It downloads the `mod_maxminddb` source once
+Run `--go` the first time while the container still has internet DNS. It downloads the `mod_maxminddb` source once
 (checked against its SHA-256) and keeps it in `/download/`, so web servers on the air-gapped range can build it later.
 At the end every line of the check should say `ok`. "geoip.lab does not resolve yet" is expected until step 4.
+
+**Now switch the container's DNS to `172.16.11.10`** (see the DNS section above). Later `--go` runs need no internet. certbot is installed already, for step 6.
 
 ### 4. Register the name
 
@@ -112,7 +131,8 @@ as their `/etc/GeoIP.conf` and run `sudo geoipupdate -v`, exactly as on the real
 
 1. Edit `network/registry/registry.csv` (on your PC, in the repo) and check it: `python registry.py`.
 2. Commit and push.
-3. On geoip.lab: `cd ~/range && git pull && cd assets/grey/geoip && sudo bash install.sh --go`
+3. On geoip.lab, with internet DNS for a few minutes: `cd ~/range && git pull`.
+   Switch back to `172.16.11.10`, then `cd assets/grey/geoip && sudo bash install.sh --go`.
 
 Web servers pick up the new databases by themselves within a day (their cron job), or at once with
 `sudo range-geoip-update`.
@@ -129,13 +149,20 @@ to add to `/root/.ssh/authorized_keys` here.
 
 ## Make a range web server geo-aware
 
-On the web server (Ubuntu 24.04):
+On the web server (Ubuntu 24.04).
+
+This script needs both kinds of DNS: Ubuntu packages (internet) and files from geoip.lab (range).
+The easy way: run it while the web server still has internet DNS, and give geoip.lab's address instead of its name.
+Then switch the web server to `172.16.11.10`. Its daily update keeps using the address, so it works either way.
 
 ```
-curl -O http://geoip.lab/download/range-geoip-client.sh
-sudo bash range-geoip-client.sh --apache --php          # test mode
-sudo bash range-geoip-client.sh --apache --php --go
+curl -O http://172.16.11.50/download/range-geoip-client.sh
+sudo bash range-geoip-client.sh --server 172.16.11.50 --apache --php          # test mode
+sudo bash range-geoip-client.sh --server 172.16.11.50 --apache --php --go
 ```
+
+A web server that already uses range DNS and has the packages it needs can use the name instead:
+`curl -O http://geoip.lab/download/range-geoip-client.sh`, and no `--server`.
 
 | Option | What it does |
 |---|---|

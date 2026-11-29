@@ -21,11 +21,34 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 DNS is light work, so unprivileged containers from the Ubuntu 24.04 template are a good fit. Differences from a VM:
 
 - **IP address:** set it in Proxmox (container > Network > eth0: static IPv4 like `172.16.11.11/24`, gateway `172.16.11.254`). Proxmox writes the network config inside the container. Do not use netplan.
-- **DNS server:** set it in Proxmox too (container > DNS). Proxmox rewrites `/etc/resolv.conf` at every start. Use a working DNS server while installing, then `172.16.11.10` once the range resolver is up.
+- **DNS server:** set it in Proxmox too (container > DNS). Proxmox rewrites `/etc/resolv.conf` at every start. Which server, and when to change it: see the next section.
 - **The template is small.** Log in as root and install git and sudo first: `apt update && apt install -y git sudo`. The scripts install everything else they need.
 - **Port 53:** Ubuntu's own `systemd-resolved` holds 127.0.0.53. BIND does not mind. The resolver script makes Unbound listen on the container's real addresses instead of 0.0.0.0, so it does not clash. If you change the container's IP, run step 4 again.
 - **AppArmor:** `setup-root-dns.sh` tries to adjust BIND's AppArmor profile. Inside an unprivileged container that fails quietly, which is fine.
 - Start each container on boot (Options > Start at boot), so DNS comes back by itself after pve5 restarts.
+
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Steps 1 to 3 on the roots, step 4 on the resolver | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `git clone`, and `apt` for BIND, Unbound, Apache and PHP |
+| Once step 4 is done and the resolver answers, and from then on | `172.16.11.10`, the range resolver | Range names. These boxes are range servers now, so they use range DNS like every other range machine. |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a Proxmox container:** pve5 > the container > DNS > edit **DNS servers**, then **Reboot** the container.
+Proxmox writes `/etc/resolv.conf` each time the container starts.
+
+**On a VM:** change the address under `nameservers:` in the file in `/etc/netplan/`, then `sudo netplan apply`.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
+
+Build order matters: root-a, root-b and the resolver all stay on internet DNS until the resolver works (step 4).
+Then switch all three, the resolver included (it asks itself). Every other range box switches only after this,
+because 172.16.11.10 has to answer first.
+Running a script here again later (step 1, 3 or 4) needs no internet: the packages are already installed. Only `git pull` does.
 
 ## The scripts
 
@@ -81,6 +104,14 @@ sudo bash setup-registrar.sh --root1-ip 10.0.0.10 --root2-ip 10.0.0.11
 - Other options: `--tlds "com net org lab"`, `--registrar-domain nic.lab`, `--title "Range Registrar"`.
 - A TLD is either sold by the registrar or handed out with `add-tld.sh`, never both.
 
+**Students who run their own name server** (for example on their seat network, 192.168.101.x) need nothing from you.
+A new domain is live on both roots within seconds, with no approval step (unless registration is closed).
+If the name server is inside the domain (`ns1.team1.com` for `team1.com`), the form asks for its address and publishes it as glue.
+The resolver then asks the student's server directly. `--serve` (step 4) limits who may ask the resolver, not which servers it asks.
+What students must get right on their side: the name server answers for the zone (authoritative, from any address),
+and their firewall lets DNS in on UDP and TCP port 53. If someone looked the name up before it was registered, the
+resolver remembers "no such name" for up to 5 minutes. `greyctl reset` (`assets/white/control/`) removes every student domain.
+
 The admin page uses plain HTTP and basic login. Anyone who can sniff GREY can read that password, which makes it a fine lab target.
 Do not reuse a real password there.
 
@@ -123,6 +154,9 @@ sudo bash set-root-hints-ubuntu.sh --root1-ip 10.0.0.10 --root2-ip 10.0.0.11 --i
 ```
 
 Only list range networks. An open resolver on a network you do not control can be abused.
+
+**Now switch DNS to `172.16.11.10`** on root-a, root-b and the resolver (see "DNS: internet while you build" above).
+Check on each: `getent hosts a.root-servers.net` answers with root-a's address.
 
 Windows DNS server, in an Administrator PowerShell:
 

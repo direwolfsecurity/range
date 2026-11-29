@@ -16,7 +16,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | Ubuntu Server 24.04 VM | 1 CPU, 1 GB RAM. Disk: 20 GB is plenty for a class; logs older than 14 days are deleted. A static address. |
 | Address | Planned: **172.16.12.30** on WHITECELL (VLAN 120). Every network that sends logs must be able to reach it on port 514. |
 | DNS name | **`syslog.lab`**, registered on the grey registrar (step 3). Devices use the name, never the address. |
-| Internet, for the first setup | Only if rsyslog is missing. Ubuntu Server already has it. |
+| Internet, for the first setup | For `git clone`, and `apt` if rsyslog is missing (Ubuntu Server already has it). See "DNS" below. |
 
 ## How it stores logs
 
@@ -37,6 +37,21 @@ Each line looks like this:
 If `host=intersection-1` shows up `from=` a student laptop, someone is forging logs.
 
 This server's own logs stay in `/var/log/syslog` as usual and never mix with the range logs.
+
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Steps 1 and 2 (the first `--go`) | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `git clone` (and `apt`, if rsyslog is missing) |
+| Right after step 2, and from then on | `172.16.11.10`, the range resolver | Range names, like every range machine. The server itself works either way: it only listens. |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a VM:** change the address under `nameservers:` in the file in `/etc/netplan/`, then `sudo netplan apply`.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
 
 ## 1. Get the files
 
@@ -59,6 +74,8 @@ sudo bash install.sh --go     # does it, then prints a status check
 Settings are in `range-syslog.conf`: port, TCP on or off, the log folder and how many days to keep.
 The script is safe to run again. Before it replaces a file, it copies the old one to `/var/backups/direwolf-syslog/<date>/`.
 It checks the new rsyslog config before restarting, so a mistake does not stop logging.
+
+**Now switch the VM's DNS to `172.16.11.10`** (see the DNS section above). Later `--go` runs need no internet.
 
 ## 3. Give it its DNS name
 

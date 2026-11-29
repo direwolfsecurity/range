@@ -49,6 +49,29 @@ Two jobs are part of other builds, not assets of their own:
 - **Well-known names.** Point `pool.ntp.org`, `time.windows.com` and similar at our own servers. Built into item 6: `connectivity-check\names.conf` lists every real-world name the range answers, and the registrar hands those domains to the check server.
 - **Query logging.** Roots and the public resolver log queries to WHITECELL syslog (172.16.12.30) for scoring and forensics.
 
+## DNS: internet while you build, then the range
+
+Every grey and white box uses two DNS servers, at different times. Each build guide has a "DNS" section that says
+which of its steps is which, and has a bold **Now switch ... DNS to `172.16.11.10`** line at the exact point.
+
+| When | DNS server | Why |
+|---|---|---|
+| Building: `git clone`, `apt`, downloads in `install.sh` | Real internet DNS (your network's own, or `1.1.1.1`) | The range resolver knows only range names. It can't find `github.com` or Ubuntu's package servers. |
+| As soon as the install step is done, and from then on | `172.16.11.10`, the range resolver | The box is part of the fake internet now, and must find `nic.lab`, `ca.lab` and the rest. |
+| Later, for a `git pull` or a new package | Real internet DNS for a few minutes, then back | Same as building. |
+
+- **Order.** The two roots and the resolver stay on internet DNS until the resolver works (`root-dns\` step 4). Then they switch.
+  Every other box switches after that, because 172.16.11.10 must answer first.
+- **Re-runs need no internet.** Running a build script's `--go` again works on range DNS: its packages are already installed.
+  Only `git pull` and new packages need internet DNS.
+- **Needs both at once?** Install the packages on internet DNS first, then switch, then do the range part. Examples: certbot
+  (install it, switch, then ask `ca.lab` for a certificate), and the GeoIP web server client (use geoip.lab's address, not its name).
+  The check server and geoip.lab install certbot even with HTTPS off, so turning HTTPS on later needs no internet.
+- **How to switch.** Proxmox container: the container > DNS > DNS servers, then Reboot it (Proxmox writes `/etc/resolv.conf` at start).
+  VM: the `nameservers:` address in `/etc/netplan/*.yaml`, then `sudo netplan apply`. Raspberry Pi OS: `nmcli con mod ... ipv4.dns`.
+- **Which one is it on?** `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
+- **CLOSED mode** (red cable pulled) has no internet DNS at all. To update a box then, copy the folder over from a PC with `scp`.
+
 ## Things to remember when building
 
 **Root DNS**

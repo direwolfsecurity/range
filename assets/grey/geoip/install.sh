@@ -246,8 +246,9 @@ sed -e "s|@HERE@|$HERE|g" -e "s|@OVERLAY@|${OVERLAY_FILE:-/etc/direwolf-range/ov
 put "$tmpd/geoip-apply" /usr/local/sbin/geoip-apply 755
 
 say "2. Packages"
-pkgs=(nginx libnginx-mod-http-geoip2 mmdb-bin python3 python3-maxminddb curl gzip openssl)
-[[ "$HTTPS" == "yes" ]] && pkgs+=(certbot)
+# certbot is installed even with HTTPS="no". HTTPS gets turned on later, when this server already uses
+# range DNS (to find ca.lab) and can no longer reach Ubuntu's package servers.
+pkgs=(nginx libnginx-mod-http-geoip2 mmdb-bin python3 python3-maxminddb curl gzip openssl certbot)
 missing=()
 for p in "${pkgs[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
 if (( ${#missing[@]} )); then

@@ -57,7 +57,27 @@ What a snapshot covers, and what it does not:
 | Ubuntu Server 24.04 VM or container | 1 CPU, 512 MB RAM, 4 GB disk. A static address. |
 | Address | Planned: **172.16.12.40** on WHITECELL (VLAN 120). No name in the fake internet's DNS; ForgeRange uses the address. |
 | The grey servers it controls | The registrar on root-a (built). GeoIP (`geoip-apply`), whois (`whois-apply`) and reverse DNS (`dns-apply`) once each is built. |
-| Internet, for the first setup | Only if `openssh-client` or `ufw` are missing. |
+| Internet, for the first setup | For `git clone`, and `apt` if `openssh-client` or `ufw` are missing. See "DNS" below. |
+
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Steps 1 and 2 (the first `--go`) | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `git clone` (and `apt`, if a package is missing) |
+| Right after step 2, and from then on | `172.16.11.10`, the range resolver | Range names, like every range machine. greyctl itself reaches the grey servers by address (`control.conf`), so it works either way. |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a Proxmox container:** pve5 > the container > DNS > edit **DNS servers**, then **Reboot** the container.
+Proxmox writes `/etc/resolv.conf` each time the container starts.
+
+**On a VM:** change the address under `nameservers:` in the file in `/etc/netplan/`, then `sudo netplan apply`.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
+
+The same goes for the grey servers you touch in step 3: a `git pull` on root-a needs internet DNS there for a few minutes.
 
 ## 1. Get the files
 
@@ -81,12 +101,16 @@ Settings are in `control.conf`: this server's address, how to reach each grey se
 It makes a `greyctl` user that owns the state, the snapshots and an SSH key, and a `greyctl-api` service.
 After a `git pull` (for example a new `registry.csv`), run `--go` again.
 
+**Now switch this server's DNS to `172.16.11.10`** (see the DNS section above). Later `--go` runs need no internet;
+a `git pull` does, for a few minutes.
+
 ## 3. Let it reach the grey servers
 
 greyctl reaches each grey server over SSH with its own key. On each server, that key can run **one** command and nothing else,
 and only from this server's address.
 
-1. On root-a, add the registrar's remote command once (new registrar builds already have it):
+1. On root-a, add the registrar's remote command once (new registrar builds already have it).
+   The `git pull` needs internet DNS on root-a for a few minutes; switch it back to `172.16.11.10` afterwards:
    ```bash
    cd ~/range/assets/grey/root-dns/registrar && git pull && sudo bash install-remote.sh
    ```

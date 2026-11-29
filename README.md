@@ -30,6 +30,10 @@ For example, `<asset path>` is `assets/grey/maps` on the map server. You also ge
 which are small. Keep the folder on the VM after the build, and run `git pull` inside `range` to get updates.
 Already cloned the whole repo? Run `git sparse-checkout set <asset path>` inside `range` to trim it.
 
+The clone and every `git pull` need real internet DNS. Once a box is built, it uses the range resolver (172.16.11.10),
+which knows only range names and can't find `github.com`. Each build guide says when to switch: see
+"DNS: internet while you build, then the range" in `assets/grey/README.md`.
+
 **Status:** early. The grey cell is built first. Check each asset's README for what works.
 
 ## Ground rules

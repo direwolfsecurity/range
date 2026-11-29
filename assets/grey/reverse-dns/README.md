@@ -57,12 +57,29 @@ server, so it is left as an open decision (see the grey README).
 | `tools/dns-apply` | What the range control server (greyctl) runs over SSH. Installed to `/usr/local/sbin`. |
 | `tests/test_build_zones.py` | `python3 -m unittest discover -s tests` |
 
+## DNS: internet while you build, then the range
+
+The range resolver (172.16.11.10) knows only range names. It can't find `github.com` or Ubuntu's package servers.
+So this box uses two DNS servers, at different times:
+
+| When | DNS server | Needed for |
+|---|---|---|
+| Steps 1 to 3 | Real internet DNS: the one your network normally uses, or `1.1.1.1` | `apt` (BIND) and `git clone` |
+| Right after step 3, and from then on | `172.16.11.10`, the range resolver | Range names, like every range server. (`--check` asks the resolver directly, so it works either way.) |
+| Later, for a `git pull` or new packages | Real internet DNS for a few minutes, then back to `172.16.11.10` | The same as building |
+
+**How to switch on a Proxmox container:** pve5 > the container > DNS > edit **DNS servers**, then **Reboot** the container.
+Proxmox writes `/etc/resolv.conf` each time the container starts.
+
+Which one does it have now? `getent hosts github.com` answers only on internet DNS. `getent hosts nic.lab` answers only on range DNS.
+
 ## Build it
 
 ### 1. Container
 
 On pve5: Ubuntu 24.04 template, unprivileged, 1 core, 512 MB RAM, 4 GB disk. Network: GREY bridge, VLAN 110,
-static `172.16.11.13/24`, gateway `172.16.11.254`. DNS `172.16.11.10`. Start at boot. Log in as root:
+static `172.16.11.13/24`, gateway `172.16.11.254`. DNS: a real internet DNS server for now, not `172.16.11.10` yet
+(see the DNS section above). Start at boot. Log in as root:
 
 ```
 apt update && apt install -y git sudo
@@ -86,8 +103,10 @@ sudo bash install.sh          # test mode: shows the plan, changes nothing
 sudo bash install.sh --go
 ```
 
-Run `--go` the first time while the container can still reach a package mirror (it installs BIND). At the end every
+Run `--go` the first time while the container still has internet DNS or a package mirror (it installs BIND). At the end every
 line of the check should say `ok`, except the last part ("Through the range resolver"), which says `WAIT` until steps 4 and 5.
+
+**Now switch the container's DNS to `172.16.11.10`** (see the DNS section above). Later `--go` runs need no internet.
 
 ### 4. Hand it arpa and the ISP domains (on root-a)
 
@@ -111,7 +130,9 @@ root-b copies the change by itself.
 
 Unbound and BIND answer private-range reverse lookups (10.x, 172.16-31.x, 192.168.x) themselves, with "no such name",
 unless told not to. `set-root-hints-ubuntu.sh` now tells them. Run root-dns step 4 again on the resolver, with the same
-options as the first time:
+options as the first time.
+The resolver's `git pull` needs internet DNS: switch the resolver's own DNS for a few minutes, pull, and switch it back to
+`172.16.11.10` before you run the script. (While the resolver container reboots, the range has no DNS for a few seconds.)
 
 ```
 cd ~/range && git pull && cd assets/grey/root-dns
@@ -132,7 +153,8 @@ From the Kali desktop: `dig -x 192.168.103.5`, `nslookup 172.16.11.20`, `dig +tr
 
 1. Edit the file (on your PC, in the repo). For the registry, check it: `python registry.py`.
 2. Commit and push.
-3. On this server: `cd ~/range && git pull && cd assets/grey/reverse-dns && sudo bash install.sh --go`
+3. On this server, with internet DNS for a few minutes: `cd ~/range && git pull`.
+   Switch back to `172.16.11.10`, then `cd assets/grey/reverse-dns && sudo bash install.sh --go`.
 
 A zone's serial only goes up when its records change, so `--go` twice in a row changes nothing.
 
