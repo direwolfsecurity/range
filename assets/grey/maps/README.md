@@ -263,6 +263,23 @@ that is fine because it uses CPU type `host` and starts from a normal boot.
 
 The 400 GB on pve5 is the open question: pve5's root disk is only 94 GiB. Check `pvesm status` there before the trip.
 
+#### No USB drive: copy it over the network (VPN)
+
+If the build host can reach pve5 over a VPN, send the backup across instead. It can be stopped and picked up again,
+which matters for 100 GB over a VPN (at 100 Mb/s it takes about 2.5 hours).
+
+On pve18 (the VM must be shut down, after steps 7 and 8):
+
+```
+ssh root@<pve5-ip> 'pvesm status; qm list'          # does the VPN work? pick free space and an unused VMID
+vzdump <VMID> --mode stop --compress zstd --dumpdir /var/lib/vz/dump
+rsync -av --partial --progress /var/lib/vz/dump/vzdump-qemu-<VMID>-*.vma.zst root@<pve5-ip>:/var/lib/vz/dump/
+```
+
+If the VPN drops, run the same `rsync` line again. It carries on where it stopped.
+Then on pve5, carry on with `qmrestore` as above, using `/var/lib/vz/dump/` instead of `/mnt/usb/`.
+Once the map works on GREY, delete the backup file on both hosts to get the 100 GB back.
+
 ### 10. Test from GREY
 
 From any machine that can reach GREY:
