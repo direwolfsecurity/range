@@ -31,11 +31,13 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import random
 import socket
 import ssl
 import struct
 import sys
+import textwrap
 import time
 from dataclasses import dataclass, field
 
@@ -96,7 +98,7 @@ WELL_KNOWN_WHOIS_NAMES = ["whois.arin.net", "whois.ripe.net", "whois.iana.org"]
 TIMEOUT = 2.5          # seconds to wait for any one answer
 # -----------------------------------------------------------------------------
 
-WIDTH = 78             # the board is this many characters wide
+WIDTH = 78             # the board is this many characters wide (less on a narrow terminal)
 
 
 # =============================================================================
@@ -284,13 +286,13 @@ def reverse_name(ip: str) -> str:
 class WebReply:
     status: int
     body: bytes
-    cert_days_left: int | None = None
+    cert_hours_left: float | None = None
 
 
 def http_get(ip: str, host: str, path: str, port: int = 80,
              tls_root_pem: str | None = None, max_bytes: int = 2_000_000) -> WebReply:
     sock = socket.create_connection((ip, port), timeout=TIMEOUT)
-    days_left = None
+    hours_left = None
     if tls_root_pem is not None:
         # Trust ONLY the range root, and check the name on the certificate.
         context = ssl.create_default_context(cadata=tls_root_pem)
@@ -300,7 +302,7 @@ def http_get(ip: str, host: str, path: str, port: int = 80,
         sock = context.wrap_socket(sock, server_hostname=host)
         not_after = sock.getpeercert().get("notAfter")
         if not_after:
-            days_left = int((ssl.cert_time_to_seconds(not_after) - time.time()) // 86400)
+            hours_left = (ssl.cert_time_to_seconds(not_after) - time.time()) / 3600
     with sock:
         request = f"GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: direwolf-core-check\r\nConnection: close\r\n\r\n"
         sock.sendall(request.encode())
@@ -314,7 +316,7 @@ def http_get(ip: str, host: str, path: str, port: int = 80,
     status_line = head.split(b"\r\n", 1)[0].decode("latin-1")
     parts = status_line.split()
     status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-    return WebReply(status, body, days_left)
+    return WebReply(status, body, hours_left)
 
 
 def whois_query(ip: str, question: str) -> str:
@@ -500,11 +502,19 @@ def test_rdns(asset: Asset) -> list[Check]:
         return "fail", "the roots do not send arpa here (add-tld.sh add arpa ...)"
 
     def through_resolver():
-        reply = dns_query(RESOLVER_IP, reverse_name(ROOT_A_IP), "PTR")
+        question = reverse_name(ROOT_A_IP)
+        reply = dns_query(RESOLVER_IP, question, "PTR")
         names = [r.data for r in reply.answers if r.rtype == "PTR"]
         if ROOT_A_NAME in names:
             return "ok", f"{ROOT_A_IP} -> {ROOT_A_NAME}"
-        return "fail", f"{ROOT_A_IP} -> {', '.join(names) or 'nothing'}"
+        # Ask reverse DNS itself, to tell which side is wrong.
+        direct = dns_query(RDNS_IP, question, "PTR", recurse=False)
+        direct_names = [r.data for r in direct.answers if r.rtype == "PTR"]
+        got = ", ".join(names) or "nothing"
+        if ROOT_A_NAME in direct_names:
+            return "fail", (f"{ROOT_A_IP} -> {got} through the resolver, but reverse DNS has it: "
+                            "the resolver is the problem (old config or cached answer)")
+        return "fail", f"{ROOT_A_IP} -> {got}, and reverse DNS itself has no PTR for it"
 
     run("in-addr.arpa", zone, checks)
     run("roots delegate", delegated, checks)
@@ -540,10 +550,16 @@ def test_ca(asset: Asset) -> list[Check]:
         reply = http_get(CA_IP, CA_NAME, "/health", port=443, tls_root_pem=root_pem)
         if b'"ok"' not in reply.body:
             return "fail", f"/health -> {reply.status}"
-        days = reply.cert_days_left
-        if days is not None and days < 7:
-            return "warn", f"HTTPS trusted, but its cert ends in {days} days"
-        return "ok", f"HTTPS trusted, cert good {days} more days"
+        hours = reply.cert_hours_left
+        if hours is None:
+            return "ok", "HTTPS trusted"
+        # step-ca gives its own HTTPS certificate a short life (24 hours by default)
+        # and renews it by itself, so a few hours left is normal.
+        if hours < 1:
+            return "warn", f"HTTPS trusted, but its cert ends in {hours * 60:.0f} minutes (is step-ca renewing?)"
+        if hours < 48:
+            return "ok", f"HTTPS trusted, short-lived cert ({hours:.0f} h left, renews itself)"
+        return "ok", f"HTTPS trusted, cert good {hours / 24:.0f} more days"
 
     def acme():
         if not root_pem:
@@ -614,7 +630,7 @@ def test_whois(asset: Asset) -> list[Check]:
         wrong = [n for n in WELL_KNOWN_WHOIS_NAMES if WHOIS_IP not in lookup_a(n)]
         if not wrong:
             return "ok", ", ".join(WELL_KNOWN_WHOIS_NAMES) + " -> here"
-        return "warn", "not yet: " + ", ".join(wrong) + " (re-run check.lab install)"
+        return "warn", "not yet: " + ", ".join(wrong) + " (the registrar must hand these domains to check.lab)"
 
     run("whois :43", port43, checks)
     run("RDAP", rdap, checks)
@@ -836,7 +852,13 @@ def asset_lines(asset: Asset, verbose: bool, hide_ips: bool) -> list[str]:
             detail = c.detail
             if hide_ips:
                 detail = scrub_ips(detail)
-            lines.append(" " * 16 + color(f"{c.label}: ") + dim(detail))
+            # Wrap long details so they stay inside the board.
+            first_room = WIDTH - 16 - len(c.label) - 2
+            pieces = textwrap.wrap(detail, width=max(first_room, 20), break_on_hyphens=False) or [""]
+            lines.append(" " * 16 + color(f"{c.label}: ") + dim(pieces[0]))
+            rest = " ".join(pieces[1:])
+            for piece in textwrap.wrap(rest, width=WIDTH - 18, break_on_hyphens=False):
+                lines.append(" " * 18 + dim(piece))
     return lines
 
 
@@ -929,6 +951,9 @@ def main() -> int:
     args = parser.parse_args()
     Paint.on = args.color or (sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR"))
     rounds = max(1, args.rounds)
+    global WIDTH
+    columns = shutil.get_terminal_size((80, 24)).columns
+    WIDTH = max(70, min(78, columns - 1))
 
     started = time.monotonic()
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())

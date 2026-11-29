@@ -62,7 +62,7 @@ The exit code is 0 when everything that is built works, and 1 otherwise, so it c
 
 ## For a screenshot
 
-Make the terminal at least 80 columns wide and use a dark theme. Then:
+Use a dark theme and a terminal at least 80 columns wide (the board shrinks to fit down to 71 columns). Then:
 
 ```
 clear; python3 core-check.py --rounds 3
@@ -72,3 +72,12 @@ clear; python3 core-check.py --rounds 3
 
 The addresses and names are at the top of `core-check.py`, under `EDIT THESE`. If you posted the CA root fingerprint
 in the room, paste it into `CA_FINGERPRINT` and the check fails if the CA ever hands out a different root.
+
+## When something is not green
+
+| Board says | What it means | Fix |
+|---|---|---|
+| reverse-dns: `PTR via resolver ... the resolver is the problem` | Reverse DNS has the answer, but the resolver does not pass it on. Its Unbound is still on an older config, or it remembers an old "no such name". | On the resolver, re-run `set-root-hints-ubuntu.sh` (it restarts Unbound and clears its memory). |
+| reverse-dns: `reverse DNS itself has no PTR` | The reverse DNS server is missing that address. | On rdns: `sudo bash install.sh --check`, then `--go` again. |
+| ca.lab: `short-lived cert (N h left, renews itself)` | Normal. step-ca gives its own HTTPS certificate a 24-hour life and renews it by itself. It only warns when under an hour is left. | Nothing. |
+| whois.lab: `whois.arin.net & co ... not yet` | check.lab knows the names, but the registrar does not send those domains to check.lab yet. | On check: `sudo bash install.sh --registrar`. Run the lines it prints on root-a ("already registered" lines are fine), then `sudo registrar-apply`. On the resolver: `sudo unbound-control flush_zone arin.net` (and ripe.net, iana.org), or wait 5 minutes. |
