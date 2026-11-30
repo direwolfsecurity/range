@@ -54,6 +54,16 @@ put() {
 # shellcheck source=control.conf
 source "$HERE/control.conf"
 
+# FIREWALL=auto: ufw in a VM, none in a container (see control.conf).
+IN_CONTAINER=""
+virt="$(systemd-detect-virt --container 2>/dev/null || true)"
+[[ -n "$virt" && "$virt" != "none" ]] && IN_CONTAINER="$virt"
+case "${FIREWALL:-auto}" in
+    yes|no) ;;
+    auto) if [[ -n "$IN_CONTAINER" ]]; then FIREWALL="no"; FIREWALL_WHY="auto, and this is a container ($IN_CONTAINER)"; else FIREWALL="yes"; fi ;;
+    *) die "FIREWALL in control.conf must be auto, yes or no (it is '$FIREWALL')." ;;
+esac
+
 # ---- --keys: what to add on each grey server ----
 if (( KEYS )); then
     pub="$STATE_DIR/.ssh/id_ed25519.pub"
@@ -215,7 +225,11 @@ if [[ "$FIREWALL" == "yes" ]]; then
         printf '   would run: ufw --force enable\n'
     fi
 else
-    echo "   FIREWALL=no: skipped"
+    echo "   skipped (FIREWALL=no${FIREWALL_WHY:+: $FIREWALL_WHY})"
+    if [[ -n "$IN_CONTAINER" ]] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+        warn "ufw is still on from an earlier run. Turning it off, so it can't block greyctl after a host reboot."
+        run ufw disable
+    fi
 fi
 
 if (( GO )); then
