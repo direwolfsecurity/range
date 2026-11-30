@@ -290,6 +290,21 @@ class GreyctlTest(FakeRange, unittest.TestCase):
         greyctl.exercise_start(self.conf, "ev10", plan)
         self.assertEqual(greyctl.lookup(self.conf, "192.168.105.9")["city"], "Tokyo")
 
+    def test_plan_from_stdin_and_bad_paths(self):
+        import io
+        old = sys.stdin
+        try:
+            with open(os.path.join(CONTROL, "examples", "exercise.json")) as f:
+                sys.stdin = io.StringIO(f.read())
+            self.assertEqual(len(greyctl.read_plan("-")["teams"]), 3)
+            with open(os.path.join(CONTROL, "examples", "teams.csv")) as f:
+                sys.stdin = io.StringIO(f.read())
+            self.assertEqual(greyctl.read_plan("-")["teams"][0]["name"], "blue1")
+        finally:
+            sys.stdin = old
+        with self.assertRaises(greyctl.GreyError):
+            greyctl.read_plan(os.path.join(self.dir, "missing.csv"))
+
     def test_example_plans_work(self):
         for i, name in enumerate(("exercise.json", "teams.csv")):
             plan = greyctl.read_plan(os.path.join(CONTROL, "examples", name))

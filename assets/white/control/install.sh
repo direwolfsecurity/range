@@ -136,6 +136,8 @@ run install -d -m 750 -o root -g greyctl "$ETC" "$ETC/tls"
 say "4. Program and settings"
 put "$HERE/greyctl.py" "$OPT/greyctl.py" 755
 put "$HERE/greyctl-api.py" "$OPT/greyctl-api.py" 755
+put "$HERE/examples/teams.csv" "$OPT/examples/teams.csv" 644
+put "$HERE/examples/exercise.json" "$OPT/examples/exercise.json" 644
 put "$REGISTRY_SRC/registry.csv" "$OPT/registry/registry.csv" 644
 put "$REGISTRY_SRC/registry.py" "$OPT/registry/registry.py" 644
 put "$HERE/control.conf" "$ETC/control.conf" 640 root:greyctl

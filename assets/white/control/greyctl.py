@@ -28,6 +28,7 @@ Usage (run as the greyctl user; /usr/local/bin/greyctl does that for you with su
   greyctl domain del NAME
   greyctl exercise list               every exercise tag in use, with its teams and domains
   greyctl exercise start TAG --plan FILE   snapshot "before-TAG", then add the plan's teams and domains
+                                           (--plan - < FILE reads it from stdin: any file you can read)
   greyctl exercise end TAG [--clear-only]  put the internet back to "before-TAG" (or only clear TAG)
   greyctl exercise clear TAG          remove every team and domain of one exercise
   greyctl mqtt status                 the MQTT broker's mode (open or secure)
@@ -610,22 +611,38 @@ def before_name(tag):
 
 def read_plan(path):
     """An exercise plan: a .json file like the API body, or a .csv of teams.
+    path "-" reads the plan from stdin (JSON if it starts with "{", else CSV).
 
     CSV columns: name,networks,org,domain,a,city   (networks separated by spaces; a and city may be empty)
     """
-    with open(path, encoding="utf-8") as f:
-        if path.lower().endswith(".json"):
-            plan = json.load(f)
-            if not isinstance(plan, dict):
-                raise GreyError("%s: the plan must be a JSON object with teams and domains" % path)
-            return plan
-        teams = []
-        for row in csv.DictReader(line for line in f if not line.lstrip().startswith("#")):
-            row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
-            teams.append({"name": row.get("name"), "networks": row.get("networks", "").split(),
-                          "org": row.get("org"), "domain": row.get("domain"),
-                          "a": row.get("a") or None, "city": row.get("city") or None})
-        return {"teams": teams, "domains": []}
+    if path == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except PermissionError:
+            raise GreyError("greyctl runs as the greyctl user, which can't read %s. "
+                            "Send the plan in instead:  greyctl exercise start TAG --plan - < %s" % (path, path))
+        except OSError as e:
+            raise GreyError("can't read the plan %s: %s" % (path, e.strerror or e))
+    is_json = path.lower().endswith(".json") or (path == "-" and text.lstrip().startswith("{"))
+    if is_json:
+        try:
+            plan = json.loads(text)
+        except ValueError as e:
+            raise GreyError("the plan is not good JSON: %s" % e)
+        if not isinstance(plan, dict):
+            raise GreyError("the plan must be a JSON object with teams and domains")
+        return plan
+    teams = []
+    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    for row in csv.DictReader(lines):
+        row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+        teams.append({"name": row.get("name"), "networks": row.get("networks", "").split(),
+                      "org": row.get("org"), "domain": row.get("domain"),
+                      "a": row.get("a") or None, "city": row.get("city") or None})
+    return {"teams": teams, "domains": []}
 
 
 def exercise_list(conf):
