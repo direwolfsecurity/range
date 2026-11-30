@@ -184,12 +184,19 @@ log "Publishing zones..."
 /usr/local/sbin/registrar-apply --force
 
 # ---- Apache ------------------------------------------------------------------
-if [[ -z "$ADMIN_PASS" ]]; then
+# A re-run with no --admin-pass keeps the password that is already set.
+KEPT_PASS=""
+if [[ -z "$ADMIN_PASS" && -s /etc/registrar/htpasswd ]]; then
+  KEPT_PASS=1
+  log "Kept the admin password that was already set (give --admin-pass to change it)."
+elif [[ -z "$ADMIN_PASS" ]]; then
   # "|| true": head stops tr early on purpose; with pipefail that counts as a failure.
   ADMIN_PASS=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 14 || true)
   GENERATED=1
 fi
-htpasswd -cbB /etc/registrar/htpasswd "$ADMIN_USER" "$ADMIN_PASS" >/dev/null
+if [[ -z "$KEPT_PASS" ]]; then
+  htpasswd -cbB /etc/registrar/htpasswd "$ADMIN_USER" "$ADMIN_PASS" >/dev/null
+fi
 chown root:www-data /etc/registrar/htpasswd; chmod 640 /etc/registrar/htpasswd
 
 cat > /etc/apache2/sites-available/registrar.conf <<EOF
@@ -227,13 +234,15 @@ systemctl restart apache2
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then ufw allow 80/tcp >/dev/null; log "Opened 80/tcp"; fi
 
-echo "Admin password: $ADMIN_PASS" > /root/registrar-admin.txt; chmod 600 /root/registrar-admin.txt
+if [[ -z "$KEPT_PASS" ]]; then
+  echo "Admin password: $ADMIN_PASS" > /root/registrar-admin.txt; chmod 600 /root/registrar-admin.txt
+fi
 
 cat <<EOF
 
 $(log "Registrar is up.")
   Site:        http://${REGISTRAR_DOMAIN}/   (or http://${ROOT1_IP}/)
-  Admin:       http://${REGISTRAR_DOMAIN}/admin/   user: ${ADMIN_USER}  pass: ${ADMIN_PASS}$([[ -n "${GENERATED:-}" ]] && echo "  (saved in /root/registrar-admin.txt)")
+  Admin:       http://${REGISTRAR_DOMAIN}/admin/   user: ${ADMIN_USER}  pass: ${ADMIN_PASS:-(unchanged)}$([[ -n "${GENERATED:-}" ]] && echo "  (saved in /root/registrar-admin.txt)")
   TLDs:        $TLDS
   CLI:         sudo -u www-data php /opt/registrar/cli.php list
   Publish:     sudo registrar-apply

@@ -21,6 +21,7 @@ changes the grey cell, by hand or from ForgeRange through its API. It also snaps
 to zero (the clean core) at the end of an exercise, a semester or a year.
 
 To put one asset on a VM, clone only its folder. See "Get one asset onto a VM" in the top `README.md`.
+To build the whole core on a Proxmox host in one go (containers, installs, names, greyctl, checks, `zero`), use `core/build-core.sh`.
 
 ## Build order
 

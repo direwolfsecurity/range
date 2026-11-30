@@ -10,6 +10,7 @@ Build a cyber range on Proxmox: a small fake internet, pods to defend, attackers
 | `assets/blue/` | What students defend: domain controllers, workstations, DMZ web servers |
 | `assets/red/` | Attack tooling and red team infrastructure |
 | `assets/white/` | Scoring and exercise control (hooks for [ForgeRange](https://github.com/direwolfsecurity/forgerange)), syslog, monitoring |
+| `core/` | `build-core.sh`: builds the whole grey core and its control server on one Proxmox host, in order, with one command |
 | `docs/` | Range-wide documents |
 | `network/` | List your students in `student-list.csv` and `gencfg.py` builds the configs. `network/devices/` has our own Cisco core and edge configs. |
 
