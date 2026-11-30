@@ -10,6 +10,8 @@ Expected here:
 
 - ForgeRange scoring host (.20) and database (.21): deployment notes only
 - Syslog collector (.30, `syslog.lab`): `syslog\`. Script written and tested on a test machine, not built on the range yet. DNS query logs from the grey cell come later.
+- Config backups (.50, Oxidized, no `.lab` name): `oxidized\`. Two network cards (building infrastructure network + WHITECELL).
+  Backs up CORE and both EDGEs (and Firepowers), with a token API for ForgeRange. Tested on a test machine only.
 - Monitoring and exercise-control tools
 - Grey core check (`core-check\`): a status board run from the Kali desktop that checks every core grey asset from the outside.
 

@@ -1,0 +1,6 @@
+# Devices Oxidized backs up. One per line: name,address,model,group
+# No passwords here. The login comes from "install.sh --login" on the server.
+# Addresses: network/devices/*/README.md. Model "ios" fits the 3750 and both 2811s.
+core,172.16.12.254,ios,core
+edge-1,192.168.31.1,ios,edge
+edge-2,192.168.32.1,ios,edge
