@@ -54,6 +54,16 @@ put() {
 # shellcheck source=control.conf
 source "$HERE/control.conf"
 
+# FIREWALL=auto: ufw in a VM, none in a container (see control.conf).
+IN_CONTAINER=""
+virt="$(systemd-detect-virt --container 2>/dev/null || true)"
+[[ -n "$virt" && "$virt" != "none" ]] && IN_CONTAINER="$virt"
+case "${FIREWALL:-auto}" in
+    yes|no) ;;
+    auto) if [[ -n "$IN_CONTAINER" ]]; then FIREWALL="no"; FIREWALL_WHY="auto, and this is a container ($IN_CONTAINER)"; else FIREWALL="yes"; fi ;;
+    *) die "FIREWALL in control.conf must be auto, yes or no (it is '$FIREWALL')." ;;
+esac
+
 # ---- --keys: what to add on each grey server ----
 if (( KEYS )); then
     pub="$STATE_DIR/.ssh/id_ed25519.pub"
@@ -198,9 +208,28 @@ if [[ "$FIREWALL" == "yes" ]]; then
         run ufw allow from "$src" to any port "$API_PORT" proto tcp
     done
     run ufw default deny incoming
-    run ufw --force enable
+    if (( GO )); then
+        printf '   + ufw --force enable\n'
+        if ! ufw --force enable; then
+            # A failed enable can leave "deny incoming" on with no rule for replies, so even
+            # greyctl's own SSH to the grey servers times out. Turn it off rather than leave it half on.
+            ufw disable || true
+            warn "ufw could not start, so the firewall is OFF (greyctl still works)."
+            warn "In a Proxmox container this usually means the HOST has not loaded the netfilter modules."
+            warn "On pve5, list them in /etc/modules-load.d/ (for example: ip_tables iptable_filter ip6_tables"
+            warn "ip6table_filter nf_conntrack xt_conntrack xt_tcpudp xt_multiport xt_LOG xt_limit xt_recent),"
+            warn "load them (systemctl restart systemd-modules-load), then run --go again."
+            warn "Or set FIREWALL=\"no\" in control.conf: WHITECELL's WHITE-PROTECT list on the core still guards it."
+        fi
+    else
+        printf '   would run: ufw --force enable\n'
+    fi
 else
-    echo "   FIREWALL=no: skipped"
+    echo "   skipped (FIREWALL=no${FIREWALL_WHY:+: $FIREWALL_WHY})"
+    if [[ -n "$IN_CONTAINER" ]] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+        warn "ufw is still on from an earlier run. Turning it off, so it can't block greyctl after a host reboot."
+        run ufw disable
+    fi
 fi
 
 if (( GO )); then
