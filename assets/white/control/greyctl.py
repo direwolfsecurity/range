@@ -26,7 +26,14 @@ Usage (run as the greyctl user; /usr/local/bin/greyctl does that for you with su
   greyctl domain list
   greyctl domain add NAME (--a IP | --ns HOST[=GLUE] [--ns ...]) [--exercise TAG]
   greyctl domain del NAME
+  greyctl exercise list               every exercise tag in use, with its teams and domains
+  greyctl exercise start TAG --plan FILE   snapshot "before-TAG", then add the plan's teams and domains
+  greyctl exercise end TAG [--clear-only]  put the internet back to "before-TAG" (or only clear TAG)
   greyctl exercise clear TAG          remove every team and domain of one exercise
+  greyctl mqtt status                 the MQTT broker's mode (open or secure)
+  greyctl mqtt mode open|secure       switch the broker
+  greyctl mqtt anonymous-read yes|no  secure mode: may anyone without a login read?
+  greyctl mqtt clear                  wipe the broker's retained messages (the city's last state)
   greyctl apply                       send everything to every grey server again
   greyctl snapshot list
   greyctl snapshot save NAME [--note TEXT] [--replace]
@@ -65,6 +72,7 @@ CONF_FILE = os.environ.get("GREYCTL_CONF", "/etc/greyctl/control.conf")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")          # team, exercise and snapshot names
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 ZERO = "zero"                                                # the clean-core snapshot
+VERSION = "1.1"                                              # API version; GET /v1/health reports it
 SCOPES = ("read", "exercise", "admin")                       # each scope can do what the one before can
 
 
@@ -89,6 +97,7 @@ DEFAULTS = {
     "GEOIP": "",
     "WHOIS": "",
     "DNS": "",
+    "MQTT": "",
     "TEAM_ASN_FIRST": "65000",
     "TEAM_ASN_LAST": "65499",
 }
@@ -500,7 +509,207 @@ def apply_all(conf):
             registrar(conf, "apply")
             report.append("registrar: published")
         report += push_overlay(conf, state)
+        if conf.get("MQTT"):
+            report.append("mqtt: " + mqtt_status(conf).get("mode", "?") + " (not changed by apply)")
         log(conf, "apply")
+    return report
+
+
+# ---------------------------------------------------------------------------
+# The MQTT broker (mqtt.lab). Its mqtt-apply command does the work; logins stay a teacher job there.
+# ---------------------------------------------------------------------------
+
+MQTT_MODES = ("open", "secure")
+
+
+def mqtt(conf, *words):
+    return run_target(conf, "MQTT", "mqtt-apply", words)
+
+
+def need_mqtt(conf):
+    if not conf.get("MQTT"):
+        raise GreyError("MQTT is not set in control.conf (the broker is not connected to greyctl yet)", 409)
+
+
+def mqtt_status(conf):
+    """The broker's settings as a dict: mode, anonymous_read, tls, service, users."""
+    need_mqtt(conf)
+    result = {}
+    for line in (mqtt(conf, "status") or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("mqtt-apply"):
+            continue
+        for sep in ("=", ":", " "):            # accepts "mode open", "mode=open" and "mode: open"
+            if sep in line:
+                key, _, value = line.partition(sep)
+                result[key.strip().replace("-", "_")] = value.strip()
+                break
+    return result
+
+
+def last_line(text, default="ok"):
+    lines = (text or "").strip().splitlines()
+    return lines[-1] if lines else default
+
+
+def mqtt_set(conf, mode=None, anonymous_read=None):
+    """Switches the broker. Either setting may be left out. Returns lines for the user."""
+    need_mqtt(conf)
+    report = []
+    if mode is not None:
+        if mode not in MQTT_MODES:
+            raise GreyError("mqtt mode must be open or secure")
+        report.append("mqtt: " + last_line(mqtt(conf, "mode", mode)))
+        log(conf, "mqtt mode %s" % mode)
+    if anonymous_read is not None:
+        if anonymous_read not in ("yes", "no"):
+            raise GreyError("anonymous-read must be yes or no")
+        report.append("mqtt: " + last_line(mqtt(conf, "anonymous-read", anonymous_read)))
+        log(conf, "mqtt anonymous-read %s" % anonymous_read)
+    return report
+
+
+def mqtt_clear(conf):
+    """Wipes the broker's retained messages: the city's last-known state is forgotten."""
+    need_mqtt(conf)
+    out = mqtt(conf, "clear-retained")
+    log(conf, "mqtt clear-retained")
+    return ["mqtt: " + last_line(out)]
+
+
+def mqtt_settings(conf):
+    """What a snapshot keeps from the broker. None when greyctl does not control a broker."""
+    if not conf.get("MQTT"):
+        return None
+    s = mqtt_status(conf)
+    return {"mode": s.get("mode", ""), "anonymous_read": s.get("anonymous_read", "")}
+
+
+def mqtt_restore(conf, saved):
+    """Puts the broker back to a snapshot's mode. anonymous-read only matters in secure mode."""
+    if not conf.get("MQTT") or not saved or saved.get("mode") not in MQTT_MODES:
+        return []
+    anon = saved.get("anonymous_read") if saved["mode"] == "secure" else None
+    if anon not in ("yes", "no"):
+        anon = None
+    return mqtt_set(conf, saved["mode"], anon)
+
+
+# ---------------------------------------------------------------------------
+# Exercises: one step to start, one to end (what ForgeRange calls at each event phase)
+# ---------------------------------------------------------------------------
+
+def before_name(tag):
+    """The snapshot an exercise start saves, so its end can put everything back."""
+    check_name("exercise", tag)
+    name = "before-" + tag
+    if len(name) > 32:
+        raise GreyError("exercise tag '%s' is too long to start (25 characters at most)" % tag)
+    return name
+
+
+def read_plan(path):
+    """An exercise plan: a .json file like the API body, or a .csv of teams.
+
+    CSV columns: name,networks,org,domain,a,city   (networks separated by spaces; a and city may be empty)
+    """
+    with open(path, encoding="utf-8") as f:
+        if path.lower().endswith(".json"):
+            plan = json.load(f)
+            if not isinstance(plan, dict):
+                raise GreyError("%s: the plan must be a JSON object with teams and domains" % path)
+            return plan
+        teams = []
+        for row in csv.DictReader(line for line in f if not line.lstrip().startswith("#")):
+            row = {k.strip(): (v or "").strip() for k, v in row.items() if k}
+            teams.append({"name": row.get("name"), "networks": row.get("networks", "").split(),
+                          "org": row.get("org"), "domain": row.get("domain"),
+                          "a": row.get("a") or None, "city": row.get("city") or None})
+        return {"teams": teams, "domains": []}
+
+
+def exercise_list(conf):
+    state = load_state(conf)
+    tags = {}
+    for kind in ("teams", "domains"):
+        for key, item in state[kind].items():
+            entry = tags.setdefault(item["exercise"], {"tag": item["exercise"], "teams": [], "domains": []})
+            entry[kind].append(key)
+    saved = {s["name"] for s in snapshot_list(conf)}
+    for entry in tags.values():
+        entry["teams"].sort()
+        entry["domains"].sort()
+        entry["before_snapshot"] = ("before-" + entry["tag"]) in saved
+    return [tags[t] for t in sorted(tags)]
+
+
+def exercise_start(conf, tag, plan):
+    """Saves snapshot before-TAG, then adds every team and domain in the plan, all tagged TAG.
+
+    If any of them fails, the snapshot is restored, so a half-started exercise never stays behind.
+    plan = {"teams": [team bodies like POST /v1/teams], "domains": [...], "mqtt": {"mode": ...}}
+    """
+    snap = before_name(tag)
+    teams = plan.get("teams") or []
+    domains = plan.get("domains") or []
+    if not isinstance(teams, list) or not isinstance(domains, list):
+        raise GreyError("teams and domains must be lists")
+    if not all(isinstance(item, dict) for item in teams + domains):
+        raise GreyError("each team and domain must be a JSON object")
+    if any(not isinstance(t.get("networks"), list) for t in teams):
+        raise GreyError("each team needs networks as a list, for example [\"192.168.103.0/24\"]")
+    if not teams and not domains:
+        raise GreyError("the plan has no teams and no domains")
+    if any(item.get("exercise") not in (None, tag) for item in teams + domains):
+        raise GreyError("every team and domain in the plan belongs to exercise %s; leave 'exercise' out" % tag)
+    if any(item["exercise"] == tag for item in exercise_list_items(conf)):
+        raise GreyError("exercise %s is already running (end it first: greyctl exercise end %s)" % (tag, tag), 409)
+
+    snapshot_save(conf, snap, "made by: exercise start %s" % tag, replace=True)
+    report = ["snapshot %s saved" % snap]
+    try:
+        for t in teams:
+            team, lines = team_add(conf, t.get("name"), t.get("networks") or [], t.get("org"), t.get("domain"),
+                                   t.get("city"), t.get("a"), t.get("ns"), tag)
+            report.append("team %s: %s, %s" % (team["name"], " ".join(team["networks"]), team["domain"]))
+            report += lines
+        for d in domains:
+            domain_add(conf, d.get("name"), d.get("a"), d.get("ns"), tag)
+            report.append("domain %s" % d.get("name"))
+        if plan.get("mqtt"):
+            m = plan["mqtt"]
+            report += mqtt_set(conf, m.get("mode"), m.get("anonymous_read"))
+    except GreyError as e:
+        try:
+            snapshot_restore(conf, snap)
+            undone = "everything added so far was undone"
+        except GreyError as e2:
+            undone = "undoing it ALSO failed (%s); run: greyctl snapshot restore %s" % (e2, snap)
+        log(conf, "exercise start %s FAILED: %s" % (tag, e))
+        raise GreyError("exercise %s did not start: %s. %s" % (tag, e, undone), e.status)
+    log(conf, "exercise start %s: %d team(s), %d domain(s)" % (tag, len(teams), len(domains)))
+    return report
+
+
+def exercise_list_items(conf):
+    state = load_state(conf)
+    return list(state["teams"].values()) + list(state["domains"].values())
+
+
+def exercise_end(conf, tag, restore=True):
+    """Ends an exercise. By default the whole fake internet goes back to before-TAG, so domains
+    students registered during the exercise are gone too. restore=False only removes TAG's own
+    teams and domains."""
+    snap = before_name(tag)
+    if restore and os.path.exists(snapshot_path(conf, snap)):
+        report = snapshot_restore(conf, snap)
+        report.insert(0, "restored snapshot %s" % snap)
+    else:
+        gone, report = exercise_clear(conf, tag)
+        report.insert(0, "removed: %s" % (", ".join(gone) or "nothing"))
+        if restore:
+            report.insert(0, "no snapshot %s, so only exercise %s's own teams and domains were removed" % (snap, tag))
+    log(conf, "exercise end %s" % tag)
     return report
 
 
@@ -528,7 +737,8 @@ def snapshot_list(conf):
             snap = json.load(f)
         domains = len((snap.get("registrar") or {}).get("domains", []))
         result.append({"name": snap["name"], "saved_at": snap["saved_at"], "note": snap.get("note", ""),
-                       "teams": len(snap["state"]["teams"]), "registrar_domains": domains})
+                       "teams": len(snap["state"]["teams"]), "registrar_domains": domains,
+                       "mqtt_mode": (snap.get("mqtt") or {}).get("mode", "")})
     return result
 
 
@@ -541,15 +751,16 @@ def snapshot_save(conf, name, note="", replace=False):
         if conf.get("REGISTRAR"):
             exported = json.loads(registrar(conf, "export"))
         snap = {"format": "greyctl-snapshot-1", "name": name, "saved_at": now(), "note": note,
-                "state": load_state(conf), "registrar": exported}
+                "state": load_state(conf), "registrar": exported, "mqtt": mqtt_settings(conf)}
         save_json(path, snap)
         os.chmod(path, 0o600)
         log(conf, "snapshot save %s" % name)
     return snap
 
 
-def snapshot_restore(conf, name):
-    """Puts the whole fake internet back the way it was when the snapshot was saved."""
+def snapshot_restore(conf, name, clear_retained=False):
+    """Puts the whole fake internet back the way it was when the snapshot was saved.
+    clear_retained (reset to zero) also wipes the MQTT broker's retained messages."""
     path = snapshot_path(conf, name)
     if not os.path.exists(path):
         if name == ZERO:
@@ -566,8 +777,16 @@ def snapshot_restore(conf, name):
             report.append("registrar: %d domains restored" % len(snap["registrar"].get("domains", [])))
         save_state(conf, state)
         report += push_overlay(conf, state)
+        report += mqtt_restore(conf, snap.get("mqtt"))
+        if clear_retained and conf.get("MQTT"):
+            report += mqtt_clear(conf)
         log(conf, "snapshot restore %s" % name)
     return report
+
+
+def reset(conf):
+    """Back to zero: the clean core, and an MQTT broker with no retained city state."""
+    return snapshot_restore(conf, ZERO, clear_retained=True)
 
 
 def snapshot_delete(conf, name, force=False):
@@ -602,7 +821,7 @@ def lookup(conf, address):
 def status(conf):
     state = load_state(conf)
     targets = {}
-    for key, command in [("REGISTRAR", "registrar-remote")] + list(OVERLAY_TARGETS.items()):
+    for key, command in [("REGISTRAR", "registrar-remote")] + list(OVERLAY_TARGETS.items()) + [("MQTT", "mqtt-apply")]:
         where = conf.get(key, "")
         if not where:
             targets[key.lower()] = "not set (not built yet)"
@@ -611,6 +830,10 @@ def status(conf):
             if key == "REGISTRAR":
                 out = json.loads(registrar(conf, "list"))
                 targets[key.lower()] = "ok, %d domains (%s)" % (len(out["domains"]), where)
+            elif key == "MQTT":
+                m = mqtt_status(conf)
+                targets["mqtt"] = "ok, mode %s, anonymous read %s (%s)" % (m.get("mode", "?"),
+                                                                         m.get("anonymous_read", "?"), where)
             else:
                 out = run_target(conf, key, command, ["status"]) or ""
                 targets[key.lower()] = "ok, %s (%s)" % (out.strip().splitlines()[0] if out.strip() else "", where)
@@ -623,6 +846,8 @@ def status(conf):
         "targets": targets,
         "snapshots": [s["name"] for s in snapshot_list(conf)],
         "zero_saved": os.path.exists(snapshot_path(conf, ZERO)),
+        "exercises": sorted({item["exercise"] for item in exercise_list_items(conf)}),
+        "version": VERSION,
     }
 
 
@@ -720,8 +945,23 @@ def main(argv=None):
     p.add_argument("name")
 
     ex = sub.add_parser("exercise").add_subparsers(dest="action", required=True)
+    ex.add_parser("list")
+    p = ex.add_parser("start")
+    p.add_argument("tag")
+    p.add_argument("--plan", required=True, help=".json (like the API body) or .csv of teams")
+    p = ex.add_parser("end")
+    p.add_argument("tag")
+    p.add_argument("--clear-only", action="store_true", help="only remove this exercise's teams and domains")
     p = ex.add_parser("clear")
     p.add_argument("tag")
+
+    mq = sub.add_parser("mqtt").add_subparsers(dest="action", required=True)
+    mq.add_parser("status")
+    p = mq.add_parser("mode")
+    p.add_argument("mode", choices=MQTT_MODES)
+    p = mq.add_parser("anonymous-read")
+    p.add_argument("value", choices=("yes", "no"))
+    mq.add_parser("clear")
 
     sub.add_parser("apply")
 
@@ -763,6 +1003,7 @@ def run_command(conf, args):
         print("Teams:     %s" % (", ".join(s["teams"]) or "none"))
         print("Domains:   %s" % (", ".join(s["domains"]) or "none"))
         print("Changed:   %s" % s["changed_at"])
+        print("Exercises: %s" % (", ".join(s["exercises"]) or "none"))
         print("Snapshots: %s" % (", ".join(s["snapshots"]) or "none"))
         if not s["zero_saved"]:
             print("           (no 'zero' yet: save one when the core is clean, so reset works)")
@@ -800,16 +1041,42 @@ def run_command(conf, args):
             domain_del(conf, args.name)
             print("deleted %s" % args.name)
     elif args.cmd == "exercise":
-        gone, report = exercise_clear(conf, args.tag)
-        print("removed: %s" % (", ".join(gone) or "nothing"))
-        print_report(report)
+        if args.action == "list":
+            items = exercise_list(conf)
+            if not items:
+                print("No exercise teams or domains.")
+            for e in items:
+                print("%-14s teams: %-24s domains: %-24s %s" % (
+                    e["tag"], " ".join(e["teams"]) or "-", " ".join(e["domains"]) or "-",
+                    "(before-%s saved)" % e["tag"] if e["before_snapshot"] else ""))
+        elif args.action == "start":
+            print_report(exercise_start(conf, args.tag, read_plan(args.plan)))
+            print("exercise %s started" % args.tag)
+        elif args.action == "end":
+            print_report(exercise_end(conf, args.tag, restore=not args.clear_only))
+            print("exercise %s ended" % args.tag)
+        else:
+            gone, report = exercise_clear(conf, args.tag)
+            print("removed: %s" % (", ".join(gone) or "nothing"))
+            print_report(report)
+    elif args.cmd == "mqtt":
+        if args.action == "status":
+            for key, value in mqtt_status(conf).items():
+                print("%-15s %s" % (key, value))
+        elif args.action == "mode":
+            print_report(mqtt_set(conf, mode=args.mode))
+        elif args.action == "anonymous-read":
+            print_report(mqtt_set(conf, anonymous_read=args.value))
+        else:
+            print_report(mqtt_clear(conf))
     elif args.cmd == "apply":
         print_report(apply_all(conf))
     elif args.cmd == "snapshot":
         if args.action == "list":
             for s in snapshot_list(conf):
-                print("%-16s %s  %d team(s), %d registrar domain(s)  %s" % (s["name"], s["saved_at"], s["teams"],
-                                                                             s["registrar_domains"], s["note"]))
+                mq = ("  mqtt " + s["mqtt_mode"]) if s["mqtt_mode"] else ""
+                print("%-16s %s  %d team(s), %d registrar domain(s)%s  %s" % (
+                    s["name"], s["saved_at"], s["teams"], s["registrar_domains"], mq, s["note"]))
         elif args.action == "save":
             snapshot_save(conf, args.name, args.note, args.replace)
             print("saved snapshot %s" % args.name)
@@ -822,11 +1089,12 @@ def run_command(conf, args):
     elif args.cmd == "reset":
         if not args.yes:
             print("This puts the whole fake internet back to the 'zero' snapshot:")
-            print("every exercise team, exercise domain and student registration made since is removed.")
+            print("every exercise team, exercise domain and student registration made since is removed,")
+            print("and the MQTT broker forgets the city's retained messages.")
             if input("Type reset to go on: ").strip() != "reset":
                 print("Nothing changed.")
                 return 1
-        print_report(snapshot_restore(conf, ZERO))
+        print_report(reset(conf))
         print("reset done: the core is back to zero")
     elif args.cmd == "token":
         if args.action == "list":

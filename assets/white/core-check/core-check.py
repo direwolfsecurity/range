@@ -22,7 +22,8 @@
 # Exit code: 0 = everything that is built works, 1 = something is down or broken.
 #
 # Also checks the white cell config backup server (Oxidized). With OXIDIZED_TOKEN set in the
-# shell it also shows whether every network device is backed up.
+# shell it also shows whether every network device is backed up. And the range control server
+# (greyctl): with GREYCTL_TOKEN set, whether it reaches every grey server and has a "zero" snapshot.
 #
 # Not checked yet (on purpose): the NTP/time server. Add it here when it is built.
 #
@@ -59,6 +60,8 @@ GEOIP_IP = "172.16.11.50"          # geoip.lab
 MAPS_IP = "172.16.11.60"           # maps.lab (offline map tiles)
 MQTT_IP = "172.16.11.83"           # mqtt.lab (Cyber City message broker)
 OXIDIZED_IP = "172.16.12.50"       # config backups (white cell, assets/white/oxidized). No .lab name.
+CONTROL_IP = "172.16.12.40"        # range control server, greyctl (white cell, assets/white/control). No .lab name.
+CONTROL_PORT = 8443
 
 ROOT_A_NAME = "a.root-servers.net"
 ROOT_B_NAME = "b.root-servers.net"
@@ -80,6 +83,11 @@ MAP_STYLE = "osm-bright"           # DEFAULT_STYLE in maps.conf
 # Set it in the shell, not here:  export OXIDIZED_TOKEN=oxi_...   Without it the board only checks that the
 # backup server answers and asks for a login. The token is never printed.
 OXIDIZED_TOKEN = os.environ.get("OXIDIZED_TOKEN", "")
+
+# Optional: a greyctl API token with scope "read" (greyctl token add kali read, on the control server).
+# Set it in the shell:  export GREYCTL_TOKEN=grey_...   Without it the board checks only that the API
+# answers. With it, it also shows whether greyctl reaches every grey server. Never printed.
+GREYCTL_TOKEN = os.environ.get("GREYCTL_TOKEN", "")
 
 # TLDs the two roots host for the registrar (setup-registrar.sh --tlds).
 TLDS = ["com", "net", "org", "edu", "gov", "lab"]
@@ -849,6 +857,76 @@ def test_oxidized(asset: Asset) -> list[Check]:
     return checks
 
 
+# ---- range control server (greyctl) ------------------------------------------------
+def control_get(path: str, root_pem: str | None, headers: dict | None = None) -> tuple[WebReply, str]:
+    """HTTPS trusting only the range root, or plain HTTP while it has no certificate yet.
+    Returns the reply and "https" or "http"."""
+    if root_pem:
+        try:
+            return http_get(CONTROL_IP, CONTROL_IP, path, port=CONTROL_PORT, tls_root_pem=root_pem,
+                            headers=headers), "https"
+        except ssl.SSLCertVerificationError:
+            raise
+        except ssl.SSLError:
+            pass                    # it speaks plain HTTP: no certificate installed yet
+    return http_get(CONTROL_IP, CONTROL_IP, path, port=CONTROL_PORT, headers=headers), "http"
+
+
+def test_control(asset: Asset) -> list[Check]:
+    checks: list[Check] = []
+    try:
+        reply = http_get(CA_IP, CA_NAME, "/root_ca.crt")
+        pem = reply.body.decode("ascii", "replace")
+        root_pem = pem[pem.index("-----BEGIN"):] if reply.status == 200 and "BEGIN CERTIFICATE" in pem else None
+    except (OSError, ValueError):
+        root_pem = None
+
+    def health():
+        start = time.monotonic()
+        reply, scheme = control_get("/v1/health", root_pem)
+        asset.ms = (time.monotonic() - start) * 1000
+        if reply.status != 200 or b'"ok": true' not in reply.body:
+            return "fail", f"/v1/health -> {reply.status}"
+        version = json.loads(reply.body).get("version", "?")
+        if scheme == "http":
+            return "warn", f"API {version} answers on plain HTTP: no certificate yet (control README step 4)"
+        hours = reply.cert_hours_left
+        if hours is not None and hours < 14 * 24:
+            return "warn", f"API {version}, HTTPS trusted, but its certificate ends in {hours / 24:.0f} days"
+        return "ok", f"API {version}, HTTPS trusted by the range root"
+
+    def login():
+        reply, _ = control_get("/v1/info", root_pem)
+        if reply.status == 401:
+            return "ok", "asks for a token"
+        return "fail", f"/v1/info without a token -> {reply.status} (want 401)"
+
+    def servers():
+        reply, _ = control_get("/v1/info", root_pem, {"Authorization": "Bearer " + GREYCTL_TOKEN})
+        if reply.status == 401:
+            return "fail", "GREYCTL_TOKEN is not a good token"
+        if reply.status != 200:
+            return "fail", f"/v1/info -> {reply.status}"
+        info = json.loads(reply.body)
+        targets = info.get("targets", {})
+        bad = [k for k, v in targets.items() if v.startswith("PROBLEM")]
+        reached = [k for k, v in targets.items() if v.startswith("ok")]
+        where = ", ".join(reached) if reached else "no grey server yet (set them in control.conf)"
+        if bad:
+            return "fail", f"can't reach: {', '.join(bad)} (on the control server: greyctl status)"
+        if not info.get("zero_saved"):
+            return "warn", f"reaches {where}; no 'zero' snapshot yet (greyctl snapshot save zero)"
+        teams = info.get("teams", [])
+        extra = f", teams: {', '.join(teams)}" if teams else ", no teams"
+        return "ok", f"reaches {where}; zero saved{extra}"
+
+    run("API health", health, checks)
+    run("token", login, checks)
+    if GREYCTL_TOKEN:
+        run("grey servers", servers, checks)
+    return checks
+
+
 def all_assets() -> list[Asset]:
     return [
         Asset("resolver", RESOLVER_IP, "range DNS, air-gapped", 53, test_resolver),
@@ -863,6 +941,7 @@ def all_assets() -> list[Asset]:
         Asset(MAPS_NAME, MAPS_IP, "offline map tiles", 80, test_maps),
         Asset(MQTT_NAME, MQTT_IP, "city message broker", 1883, test_mqtt),
         Asset("oxidized", OXIDIZED_IP, "config backups (white)", 80, test_oxidized),
+        Asset("greyctl", CONTROL_IP, "range control (white)", CONTROL_PORT, test_control),
     ]
 
 

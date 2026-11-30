@@ -74,8 +74,11 @@ if (( KEYS )); then
     echo "reverse DNS, a.in-addr-servers.arpa (172.16.11.13):"
     echo "  echo 'from=\"$CONTROL_IP\",restrict,command=\"/usr/local/sbin/dns-apply\" $key' | sudo tee -a /root/.ssh/authorized_keys"
     echo
+    echo "mqtt.lab (172.16.11.83):"
+    echo "  echo 'from=\"$CONTROL_IP\",restrict,command=\"/usr/local/sbin/mqtt-apply\" $key' | sudo tee -a /root/.ssh/authorized_keys"
+    echo
     echo "The key can run only that one command, and only from $CONTROL_IP. Then set REGISTRAR, GEOIP,"
-    echo "WHOIS and DNS in control.conf, run --go again, and check with: greyctl status"
+    echo "WHOIS, DNS and MQTT in control.conf, run --go again, and check with: greyctl status"
     exit 0
 fi
 
@@ -88,6 +91,11 @@ check() {
     local code
     code="$(curl -sk --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 5 "$scheme://127.0.0.1:$API_PORT/v1/info" || true)"
     if [[ "$code" == "401" ]]; then echo "   ok    $scheme://$CONTROL_IP:$API_PORT/ answers (and wants a token)"; else echo "   FAIL  the API answered '$code', expected 401 without a token"; fails=$((fails + 1)); fi
+    if curl -sk --noproxy '*' --max-time 5 "$scheme://127.0.0.1:$API_PORT/v1/health" | grep -q '"ok": true'; then
+        echo "   ok    /v1/health answers"
+    else
+        echo "   FAIL  /v1/health did not answer"; fails=$((fails + 1))
+    fi
     [[ "$scheme" == "http" ]] && warn "No certificate yet: the API is plain HTTP (README step 4)."
     say "greyctl status"
     sudo -u greyctl GREYCTL_CONF="$ETC/control.conf" python3 "$OPT/greyctl.py" status || fails=$((fails + 1))

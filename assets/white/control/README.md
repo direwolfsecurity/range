@@ -18,10 +18,13 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | Add a team | `greyctl team add blue1 --network 192.168.103.0/24 --org "Kestrel Freight" --domain kestrel.lab --a 192.168.103.1` | The seat network gets a new owner, AS number, place on the map and domain. GeoIP, whois and DNS all agree. |
 | Remove a team | `greyctl team del blue1` | The seat goes back to what `registry.csv` says. |
 | Add a domain | `greyctl domain add kestre1.lab --a 172.16.13.50` | A domain on the registrar that is not tied to a team, for example a look-alike for a phishing lab. |
+| Start an exercise | `greyctl exercise start ev7 --plan teams.csv` | Saves the snapshot `before-ev7`, then adds every team (and domain) in the plan. All or nothing: if one fails, it is all undone. |
+| End an exercise | `greyctl exercise end ev7` | The whole fake internet goes back to `before-ev7`. `--clear-only` removes just ev7's teams and domains. |
 | Clear an exercise | `greyctl exercise clear ev7` | Every team and domain added with `--exercise ev7` is removed. |
+| MQTT broker | `greyctl mqtt mode secure`, `greyctl mqtt clear` | Switches mqtt.lab between open and secure, or makes it forget the city's retained messages. |
 | Snapshot | `greyctl snapshot save before-lab4` | Saves the whole fake internet: teams, domains, and every domain on the registrar, students' own included. |
 | Go back | `greyctl snapshot restore before-lab4` | Puts it all back the way it was. |
-| Reset to zero | `greyctl reset` | Restores the snapshot called `zero`: the clean core you saved once, right after building it. |
+| Reset to zero | `greyctl reset` | Restores the snapshot called `zero`: the clean core you saved once, right after building it. Also wipes the MQTT broker's retained messages. |
 | Look up | `greyctl lookup 192.168.103.5` | Changes nothing. Shows the owner GeoIP and whois give for that address. |
 | Check | `greyctl status` | Changes nothing. Shows teams, snapshots, and whether each grey server answers. |
 
@@ -47,8 +50,30 @@ What a snapshot covers, and what it does not:
 | Covered | Not covered (reset these their own way) |
 |---|---|
 | Exercise teams (GeoIP, whois and reverse DNS) | Certificates the CA has issued. They expire by themselves (90 days). |
-| Exercise domains | MQTT logins (`assets/grey/mqtt/`, re-run its install) |
+| Exercise domains | MQTT logins (`assets/grey/mqtt/`: a teacher job on the broker) |
 | Every domain on the registrar, students' own included, and whether registration is open | Student pods and VMs (Proxmox) |
+| The MQTT broker's mode (open or secure) and anonymous read. `reset` also clears its retained messages. | |
+
+## Exercises: one command to start, one to end
+
+An exercise has a short tag (`ev7`) and a plan: its teams (3 to 5), and any extra domains. Write the plan as a CSV
+(`examples/teams.csv`) or JSON (`examples/exercise.json`, the same shape ForgeRange sends):
+
+```csv
+name,networks,org,domain,a,city
+blue1,192.168.103.0/24,Kestrel Freight,kestrel.lab,192.168.103.1,
+blue2,192.168.104.0/24,Osprey Clinics,osprey.lab,192.168.104.1,
+```
+
+```bash
+greyctl exercise start ev7 --plan teams.csv     # snapshot before-ev7, then add the teams
+greyctl exercise list                           # what is running
+greyctl exercise end ev7                        # everything back to before-ev7
+```
+
+ForgeRange does the same with `POST /v1/exercises/ev7/start` and `POST /v1/exercises/ev7/end`.
+The teams' seat networks keep their 192.168 addresses: greyctl changes who GeoIP, whois and DNS say owns them,
+not the routing.
 
 ## What you need
 
@@ -56,7 +81,7 @@ What a snapshot covers, and what it does not:
 |---|---|
 | Ubuntu Server 24.04 VM or container | 1 CPU, 512 MB RAM, 4 GB disk. A static address. |
 | Address | Planned: **172.16.12.40** on WHITECELL (VLAN 120). No name in the fake internet's DNS; ForgeRange uses the address. |
-| The grey servers it controls | The registrar on root-a (built). GeoIP (`geoip-apply`), whois (`whois-apply`) and reverse DNS (`dns-apply`) once each is built. |
+| The grey servers it controls | The registrar on root-a, GeoIP (`geoip-apply`), whois (`whois-apply`), reverse DNS (`dns-apply`) and, once it is built, the MQTT broker (`mqtt-apply`). |
 | Internet, for the first setup | For `git clone`, and `apt` if `openssh-client` or `ufw` are missing. See "DNS" below. |
 
 ## DNS: internet while you build, then the range
@@ -114,12 +139,13 @@ and only from this server's address.
    ```bash
    cd ~/range/assets/grey/root-dns/registrar && git pull && sudo bash install-remote.sh
    ```
-   GeoIP, whois and reverse DNS install their own (`geoip-apply`, `whois-apply`, `dns-apply`) every time their `install.sh --go` runs.
+   GeoIP, whois, reverse DNS and MQTT install their own (`geoip-apply`, `whois-apply`, `dns-apply`, `mqtt-apply`) every time their `install.sh --go` runs.
 2. On this server, print the lines to add:
    ```bash
    sudo bash install.sh --keys
    ```
-3. Paste each line on its grey server. Set `REGISTRAR`, `GEOIP`, `WHOIS` and `DNS` in `control.conf`, then `sudo bash install.sh --go`.
+3. Paste each line on its grey server. `control.conf` already has `REGISTRAR`, `GEOIP`, `WHOIS` and `DNS`; set `MQTT`
+   when the broker is built. Then `sudo bash install.sh --go`.
 4. `greyctl status` should say `ok` for each one.
 
 ## 4. HTTPS for the API
@@ -154,7 +180,10 @@ The token is shown once. Only its SHA-256 is kept. Store it outside git: ForgeRa
 
 ## The API
 
-Every request: `Authorization: Bearer <token>`. Answers are JSON. A change waits for the grey servers to finish, then answers.
+**The full reference is [API.md](API.md)**: every call, its fields, its answers and its error codes.
+ForgeRange (or any script) can copy [client/greyctl_client.py](client/greyctl_client.py), a small client with no
+dependencies. `GET /v1/health` needs no token (for monitoring). Every other request: `Authorization: Bearer <token>`.
+Answers are JSON. A change waits for the grey servers to finish, then answers.
 
 | Call | Scope | What |
 |---|---|---|
@@ -166,13 +195,20 @@ Every request: `Authorization: Bearer <token>`. Answers are JSON. A change waits
 | `GET /v1/domains` | read | |
 | `POST /v1/domains` | exercise | `{"name":"kestre1.lab","a":"172.16.13.50","exercise":"ev7"}` |
 | `DELETE /v1/domains/NAME` | exercise | |
+| `GET /v1/health` | none | `{"ok": true, "version": "1.1"}`. Says nothing about the range. |
+| `GET /v1/exercises` | read | Every exercise tag in use |
+| `POST /v1/exercises/TAG/start` | exercise | `{"teams":[...],"domains":[...],"mqtt":{"mode":"secure"}}`. Snapshot first; all or nothing |
+| `POST /v1/exercises/TAG/end` | exercise | Back to `before-TAG`. `{"restore": false}` only clears TAG |
 | `POST /v1/exercises/TAG/clear` | exercise | Remove every team and domain of one exercise |
+| `GET /v1/mqtt` | read | The broker's mode |
+| `POST /v1/mqtt` | exercise | `{"mode":"secure","anonymous_read":"no"}` (open or secure; yes or no) |
+| `POST /v1/mqtt/clear` | exercise | The broker forgets its retained messages |
 | `POST /v1/apply` | exercise | Send everything to every grey server again |
 | `GET /v1/snapshots` | read | |
 | `POST /v1/snapshots` | exercise | `{"name":"before-ev7","note":"..."}` |
 | `POST /v1/snapshots/NAME/restore` | exercise | |
 | `DELETE /v1/snapshots/NAME` | admin | |
-| `POST /v1/reset` | admin | Back to `zero` |
+| `POST /v1/reset` | admin | Back to `zero` (and clear MQTT's retained messages) |
 
 Example from a WHITECELL machine:
 
@@ -195,6 +231,9 @@ Every change is written to `/var/lib/greyctl/changes.log` with who made it (`cli
 |---|---|
 | `greyctl.py` | The command and all the logic. Python standard library only. |
 | `greyctl-api.py` | The HTTPS API. Calls the same functions. Standard library only. |
+| `API.md` | The API reference, for ForgeRange and scripts. |
+| `client/greyctl_client.py` | A client for the API, standard library only. Copy it into any project. |
+| `examples/` | Exercise plans: `teams.csv` and `exercise.json`. |
 | `control.conf` | Settings. |
 | `install.sh` | Install or update. Test mode unless given `--go`. |
 | `tests/test_greyctl.py` | Tests with fake grey servers: `python3 -m unittest discover -s tests` |
@@ -209,6 +248,8 @@ On the server: program in `/opt/greyctl`, settings in `/etc/greyctl`, state, sna
 | `greyctl status` says PROBLEM for a server | The SSH key line is missing on that server, or its address is wrong in `control.conf`. Test: `sudo -u greyctl ssh -i /var/lib/greyctl/.ssh/id_ed25519 root@<server> status`. |
 | A change says "The change is saved here; fix that server" | One grey server failed. Fix it, then `greyctl apply` sends everything again. Running it twice is safe. |
 | `there is no 'zero' snapshot yet` | Save one when the core is clean: `greyctl snapshot save zero`. |
+| `exercise start` says "already running" | That tag still has teams or domains. `greyctl exercise end TAG` first, or pick a new tag. |
+| `MQTT is not set in control.conf` | The broker is not connected to greyctl yet. Build it, add the `--keys` line on it, set `MQTT=` and run `--go`. |
 | A team is refused: "not a team network" | Only seat networks (192.168.101-109, 201-207) or networks the registry does not use can be teams. |
 
 ## Status
@@ -220,3 +261,7 @@ GeoIP's overlay check and a real database build from a merged registry. Not yet 
 overlay on geoip.lab, and ForgeRange calling the API (ForgeRange's client is not written yet).
 Added 2026-11-28: whois (`whois-apply`) and reverse DNS (`dns-apply`), tested on a scratch machine with `cmd:` targets: a team
 added, `greyctl status`, and reset to zero all reached both, and a PTR and a whois answer changed and came back.
+Added 2026-11-30 (version 1.1): exercise start/end, the MQTT broker (`mqtt-apply`, matching `assets/grey/mqtt/tools/mqtt-apply`),
+`/v1/health`, `API.md` and the client. 22 tests, including the real API server over HTTP driven by the client, and
+core-check's greyctl row against the API over HTTPS (range-style certificate with an IP name) and plain HTTP.
+Not yet tested on the range itself.

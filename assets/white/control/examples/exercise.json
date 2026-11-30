@@ -1,0 +1,11 @@
+{
+  "teams": [
+    {"name": "blue1", "networks": ["192.168.103.0/24"], "org": "Kestrel Freight", "domain": "kestrel.lab", "a": "192.168.103.1"},
+    {"name": "blue2", "networks": ["192.168.104.0/24"], "org": "Osprey Clinics", "domain": "osprey.lab", "a": "192.168.104.1"},
+    {"name": "blue3", "networks": ["192.168.105.0/24"], "org": "Lantern Water Works", "domain": "lantern.lab", "a": "192.168.105.1"}
+  ],
+  "domains": [
+    {"name": "kestre1.lab", "a": "172.16.13.50"}
+  ],
+  "mqtt": {"mode": "secure", "anonymous_read": "no"}
+}
