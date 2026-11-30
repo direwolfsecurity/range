@@ -316,7 +316,39 @@ ask_root_password() {
     done
 }
 
+# Firewall modules. A container can't load kernel modules, so ufw inside one fails
+# ("No chain/target/match by name") unless the Proxmox host has loaded them. This file loads them
+# at every boot of the host; modprobe loads them now.
+UFW_MODULES=(xt_conntrack xt_limit xt_LOG nf_log_syslog xt_addrtype xt_recent xt_comment
+             xt_multiport xt_tcpudp ipt_REJECT ip6t_REJECT xt_hl ip6t_rt)
+MODULES_FILE="/etc/modules-load.d/lxc-ufw.conf"
+
+host_modules() {
+    say "Proxmox host: firewall modules for ufw in the containers"
+    local want
+    want="$(printf '# Kernel modules that ufw inside the range containers needs (written by build-core.sh).\n'; printf '%s\n' "${UFW_MODULES[@]}")"
+    if [[ -f "$MODULES_FILE" ]] && [[ "$(cat "$MODULES_FILE")" == "$want" ]]; then
+        ok "$MODULES_FILE is in place"
+    elif (( GO )); then
+        printf '%s\n' "$want" > "$MODULES_FILE"
+        ok "wrote $MODULES_FILE (loaded at every boot of this host)"
+    else
+        info "would write $MODULES_FILE: ${UFW_MODULES[*]}"
+    fi
+    (( GO )) || return 0
+    local m missing=()
+    for m in "${UFW_MODULES[@]}"; do
+        modprobe "$m" 2>/dev/null || missing+=("$m")
+    done
+    if (( ${#missing[@]} )); then
+        warn "could not load: ${missing[*]} (ufw in a container may fail on rules that use them)"
+    else
+        ok "all ${#UFW_MODULES[@]} modules loaded"
+    fi
+}
+
 step_create() {
+    host_modules
     say "Create the containers"
     local new=() name
     for name in "${NAMES[@]}"; do
@@ -353,8 +385,8 @@ step_create() {
         fi
         ok "$name is up at ${IP[$name]}"
     done
-    # Every box we work on must be running, with the range resolver in its Proxmox DNS setting.
-    # (Boxes built by hand may still have internet DNS there.)
+    # Every box we work on must be running, start when the host starts, and have the range resolver
+    # in its Proxmox DNS setting. (Boxes built by hand may still have internet DNS there.)
     for name in "${NAMES[@]}"; do
         wanted "$name" || continue
         local want have
@@ -366,6 +398,14 @@ step_create() {
                 ok "$name: Proxmox DNS setting is now $want (was '${have:-none}')"
             else
                 info "would set $name's Proxmox DNS setting to $want (now '${have:-none}')"
+            fi
+        fi
+        if ct_exists "${ID[$name]}" && ! pct config "${ID[$name]}" 2>/dev/null | grep -q '^onboot: 1'; then
+            if (( GO )); then
+                pct set "${ID[$name]}" --onboot 1
+                ok "$name: starts when the host starts"
+            else
+                info "would set $name to start when the host starts (onboot)"
             fi
         fi
         (( GO )) || continue

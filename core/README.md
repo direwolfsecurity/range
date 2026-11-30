@@ -14,7 +14,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | Step | What happens |
 |---|---|
 | `preflight` | Checks every container ID and address in `core.conf`. Stops before changing anything if an ID or an address is already used by something else. |
-| `create` | Makes each missing container (Ubuntu 24.04, unprivileged, start at boot) with its address and VLAN, and the range resolver as its DNS. |
+| `create` | On the Proxmox host first: loads the firewall modules that ufw inside a container needs (and lists them in `/etc/modules-load.d/lxc-ufw.conf` so they load at every boot). Then makes each missing container (Ubuntu 24.04, unprivileged, start at boot) with its address and VLAN, and the range resolver as its DNS. |
 | `push` | Copies each box's folders from the repo on the Proxmox host into the box (`/opt/direwolf/range`). No `git clone` in the boxes. |
 | `roots` | root-a, then root-b: `setup-root-dns.sh`, then the registrar. |
 | `resolver` | The range resolver (Unbound, our root hints, answers the range networks). |
@@ -113,7 +113,7 @@ Add `control` to `--only` whenever greyctl should learn about a new grey server.
 ## The core that is already built
 
 Containers built by hand are reused when their ID and address match `core.conf`. Nothing is deleted. For each one the
-script sets its Proxmox DNS to the range resolver, copies its files to `/opt/direwolf/range`, and runs its install script
+script sets its Proxmox DNS to the range resolver, makes it start when pve5 starts, copies its files to `/opt/direwolf/range`, and runs its install script
 again (every install script is safe to run again; the registrar now keeps its admin password on a re-run).
 The old `~/range` clones in those boxes are no longer used. You can delete them.
 
