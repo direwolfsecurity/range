@@ -51,7 +51,7 @@ Whatever is on the other end of the red cable needs:
 
 - an address of 192.168.33.1/24 on that port, and
 - static routes back to the range through 192.168.33.254: 172.16.11.0/24, 172.16.12.0/24, 172.16.13.0/24,
-  192.168.34.0/24, 192.168.200.0/24, 192.168.210.0/24, and the seat networks 192.168.101-109 and 192.168.201-207.
+  192.168.34.0/24, 192.168.200.0/24, 192.168.210.0/24, and the seat networks 192.168.101-110 and 192.168.201-207.
 
 If the outside gateway can hand out VPN addresses to a red team, use 10.250.250.0/24. That is the pool the
 red-team access lists allow.

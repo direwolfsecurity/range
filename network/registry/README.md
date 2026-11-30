@@ -43,7 +43,7 @@ Values with a comma in them need double quotes, as in any CSV file. Places are r
 | 192.168.31-33.0/24 transit and uplink | Granite Backbone Networks | Chicago |
 | 192.168.34.0/24 CITY | Cyber City Municipal Network | a placeholder point in the middle of the USA |
 | 192.168.200.0/24, 192.168.210.0/24 targets | Larkspur Medical Group, Harborline Logistics | Denver, Seattle |
-| 192.168.101-109.0/24 seats on EDGE-2 | Bluestem Broadband (a US ISP) | nine US cities, Boston to Honolulu |
+| 192.168.101-110.0/24 seats on EDGE-2 | Bluestem Broadband (a US ISP) | ten US cities, Boston to Chicago |
 | 192.168.201-207.0/24 seats on EDGE-1 | Meridian Global Telecom (a world ISP) | Mexico City, Sao Paulo, Madrid, Kyiv, Nairobi, Tokyo, Sydney |
 
 So each seat looks like it is in a different city, which gives the web design class something to show, and red team

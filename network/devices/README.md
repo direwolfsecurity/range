@@ -10,7 +10,7 @@ for your own.
 |---|---|---|
 | [`core/`](core/) | Catalyst 3750v2-48PS (48-port layer 3 switch) | The middle of the range. Gateway for every shared network, DHCP for the city, the one cable to the outside world. |
 | [`edge-1/`](edge-1/) | Cisco 2811 + NM-16ESW (16-port switch module) | Seat firewalls 201-207. |
-| [`edge-2/`](edge-2/) | Cisco 2811 + NM-16ESW | Seat firewalls 101-109. |
+| [`edge-2/`](edge-2/) | Cisco 2811 + NM-16ESW | Seat firewalls 101-110. |
 
 The classroom switches are **not** here. They belong to the school network, not the range.
 
@@ -27,7 +27,7 @@ The classroom switches are **not** here. They belong to the school network, not 
             VLAN 310      |     VLAN 320
                 |                   |
              EDGE-1              EDGE-2
-          seats 201-207       seats 101-109
+          seats 201-207       seats 101-110
 ```
 
 ## Address plan
@@ -47,7 +47,7 @@ Every shared network's gateway is `.254` on the core.
 | 420 | TARGETS-B | 192.168.210.0/24 | CORE .254 | Target VMs on the Proxmox host (trunk only, no access ports) |
 | 999 | PARKED | none | none | Unused ports and the trunk's native VLAN |
 | 201-207 | SEAT-201 ... | 192.168.201.0/24 ... 192.168.207.0/24 | EDGE-1 .254 | Seat firewall outside networks |
-| 101-109 | SEAT-101 ... | 192.168.101.0/24 ... 192.168.109.0/24 | EDGE-2 .254 | Seat firewall outside networks |
+| 101-110 | SEAT-101 ... | 192.168.101.0/24 ... 192.168.110.0/24 | EDGE-2 .254 | Seat firewall outside networks (VLANs local to EDGE-2) |
 
 Seat VLANs live only on their edge router. The core learns the seat networks from the edges over OSPF.
 
@@ -67,6 +67,79 @@ Seat VLANs live only on their edge router. The core learns the seat networks fro
 7. Make the SSH key: `crypto key generate rsa modulus 2048`. SSH does not work until you do.
 8. Save: `end`, then `copy running-config startup-config`.
 9. Delete your filled copy.
+
+## Can't reach the seat networks
+
+From a grey or white machine, `ping 192.168.101.254` (or any seat network) fails. Work outward one hop at a time.
+The first hop that fails is the problem.
+
+**1. From your machine** (Kali or any Linux box on GREY or WHITECELL):
+
+```
+ip route                          # default route must be the .254 of your own network
+ping -c 2 172.16.12.254           # your gateway (use 172.16.11.254 on GREY)
+ping -c 2 192.168.32.1            # EDGE-2, one hop past the core
+ping -c 2 192.168.101.254         # EDGE-2's seat 101 gateway
+traceroute -n 192.168.101.254     # shows the last router that answered
+```
+
+**2. On the core** (`ssh core`):
+
+```
+show ip route 192.168.101.0       ! must say "via 192.168.32.1". "Subnet not in table" = the core never learned it.
+show ip ospf neighbor             ! two neighbors, 192.168.31.1 and 192.168.32.1, both FULL
+show ip interface brief | include Vlan3
+show running-config | section router
+```
+
+- No `router ospf` in the running config, or no neighbors: the cleaned configs may not be loaded yet, or the
+  switch refused `router ospf` (some 3750 software images can't do OSPF). Use the static routes below.
+- Neighbor stuck in `INIT` or `EXSTART`: check the transit VLAN on both ends (core Fa1/0/48 and EDGE-2 Fa1/0 in VLAN 320).
+
+**3. On the edge** (`ssh edge-2` or `ssh edge-1`):
+
+```
+show ip interface brief | include Vlan   ! every seat Vlan must be up/up
+show vlan-switch brief                   ! the seat VLANs must exist
+show ip route 0.0.0.0                    ! default route to the core
+show ip route 172.16.12.0                ! return path to WHITECELL
+```
+
+- A seat `Vlan` is `down/down`: its VLAN is missing from the VLAN database, or the firewall in that port is off or
+  unplugged. The gateway only comes up when a port in its VLAN is up.
+
+**4. The seat firewall** (Firepower running ASA code):
+
+- The ASA answers a ping to its **outside** address, but by default it blocks everything going **in** to the
+  team's network. That is the firewall doing its job, not a routing problem. Test the outside address first.
+- Its outside address must be in its seat network (for example 192.168.101.1/24) and its default route must point
+  at the edge: `route outside 0.0.0.0 0.0.0.0 192.168.101.254`. Check with `show interface ip brief` and `show route`.
+
+**Static routes instead of OSPF.** If the core can't run OSPF, paste this on the core. The edges already have a
+static default route to the core, so nothing changes there.
+
+```
+conf t
+ip route 192.168.101.0 255.255.255.0 192.168.32.1
+ip route 192.168.102.0 255.255.255.0 192.168.32.1
+ip route 192.168.103.0 255.255.255.0 192.168.32.1
+ip route 192.168.104.0 255.255.255.0 192.168.32.1
+ip route 192.168.105.0 255.255.255.0 192.168.32.1
+ip route 192.168.106.0 255.255.255.0 192.168.32.1
+ip route 192.168.107.0 255.255.255.0 192.168.32.1
+ip route 192.168.108.0 255.255.255.0 192.168.32.1
+ip route 192.168.109.0 255.255.255.0 192.168.32.1
+ip route 192.168.110.0 255.255.255.0 192.168.32.1
+ip route 192.168.201.0 255.255.255.0 192.168.31.1
+ip route 192.168.202.0 255.255.255.0 192.168.31.1
+ip route 192.168.203.0 255.255.255.0 192.168.31.1
+ip route 192.168.204.0 255.255.255.0 192.168.31.1
+ip route 192.168.205.0 255.255.255.0 192.168.31.1
+ip route 192.168.206.0 255.255.255.0 192.168.31.1
+ip route 192.168.207.0 255.255.255.0 192.168.31.1
+end
+copy running-config startup-config
+```
 
 ## What we fixed (and what to teach from it)
 

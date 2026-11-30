@@ -85,9 +85,16 @@ interface FastEthernet1/9
  switchport mode access
  switchport access vlan 109
  spanning-tree portfast
+! VLAN 110 here is only on this router. It is not the core's GREY VLAN 110:
+! Fa1/0 is an access port, so no VLAN tags cross to the core.
+interface FastEthernet1/10
+ description SEAT-110 firewall outside
+ switchport mode access
+ switchport access vlan 110
+ spanning-tree portfast
 !
 ! ---- Unused ports ----
-interface range FastEthernet1/10 - 15
+interface range FastEthernet1/11 - 15
  description unused
  shutdown
 !
@@ -134,6 +141,10 @@ interface Vlan108
 interface Vlan109
  description SEAT-109 outside
  ip address 192.168.109.254 255.255.255.0
+ no ip redirects
+interface Vlan110
+ description SEAT-110 outside
+ ip address 192.168.110.254 255.255.255.0
  no ip redirects
 !
 ! ---- Routing: tell the core about the seat networks; default route to the core ----

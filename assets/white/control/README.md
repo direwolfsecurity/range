@@ -27,7 +27,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 
 `registry.csv` in git is never changed. Teams are kept in an **overlay**: a second list with the same columns that each
 grey server lays over `registry.csv` when it rebuilds (see `network/registry/README.md`). Seat networks
-(192.168.101-109 and 192.168.201-207) can be taken over by a team. The grey, white, red, transit, city and target networks
+(192.168.101-110 and 192.168.201-207) can be taken over by a team. The grey, white, red, transit, city and target networks
 cannot, so an exercise can never break the core.
 
 ## Reset to zero: the start of a new year
@@ -209,7 +209,7 @@ On the server: program in `/opt/greyctl`, settings in `/etc/greyctl`, state, sna
 | `greyctl status` says PROBLEM for a server | The SSH key line is missing on that server, or its address is wrong in `control.conf`. Test: `sudo -u greyctl ssh -i /var/lib/greyctl/.ssh/id_ed25519 root@<server> status`. |
 | A change says "The change is saved here; fix that server" | One grey server failed. Fix it, then `greyctl apply` sends everything again. Running it twice is safe. |
 | `there is no 'zero' snapshot yet` | Save one when the core is clean: `greyctl snapshot save zero`. |
-| A team is refused: "not a team network" | Only seat networks (192.168.101-109, 201-207) or networks the registry does not use can be teams. |
+| A team is refused: "not a team network" | Only seat networks (192.168.101-110, 201-207) or networks the registry does not use can be teams. |
 
 ## Status
 

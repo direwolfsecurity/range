@@ -22,6 +22,7 @@ network,org_handle,org,asn,as_name,country,region,region_name,city,postal,latitu
 192.168.107.0/24,BSBB,Bluestem Broadband,64601,BLUESTEM,US,FL,Florida,Miami,33131,25.7617,-80.1918,10,America/New_York,bluestem.lab,Seat 107 outside network (EDGE-2)
 192.168.108.0/24,BSBB,Bluestem Broadband,64601,BLUESTEM,US,AK,Alaska,Anchorage,99501,61.2181,-149.9003,10,America/Anchorage,bluestem.lab,Seat 108 outside network (EDGE-2)
 192.168.109.0/24,BSBB,Bluestem Broadband,64601,BLUESTEM,US,HI,Hawaii,Honolulu,96813,21.3069,-157.8583,10,Pacific/Honolulu,bluestem.lab,Seat 109 outside network (EDGE-2)
+192.168.110.0/24,BSBB,Bluestem Broadband,64601,BLUESTEM,US,IL,Illinois,Chicago,60602,41.8781,-87.6298,10,America/Chicago,bluestem.lab,Seat 110 outside network (EDGE-2)
 192.168.201.0/24,MGT,Meridian Global Telecom,64602,MERIDIAN-GT,MX,CMX,Mexico City,Mexico City,06000,19.4326,-99.1332,25,America/Mexico_City,meridian.lab,Seat 201 outside network (EDGE-1)
 192.168.202.0/24,MGT,Meridian Global Telecom,64602,MERIDIAN-GT,BR,SP,Sao Paulo,Sao Paulo,01000-000,-23.5505,-46.6333,25,America/Sao_Paulo,meridian.lab,Seat 202 outside network (EDGE-1)
 192.168.203.0/24,MGT,Meridian Global Telecom,64602,MERIDIAN-GT,ES,MD,Madrid,Madrid,28001,40.4168,-3.7038,25,Europe/Madrid,meridian.lab,Seat 203 outside network (EDGE-1)

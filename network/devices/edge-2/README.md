@@ -1,6 +1,6 @@
 # EDGE-2: Cisco 2811 + NM-16ESW
 
-Edge router for seat firewalls 101 - 109.
+Edge router for seat firewalls 101 - 110.
 Configs: [`EDGE-2-vlan-database.txt`](EDGE-2-vlan-database.txt) (type first), then [`EDGE-2.txt`](EDGE-2.txt).
 How to load them: [../README.md](../README.md#load-a-device).
 
@@ -28,7 +28,8 @@ The NM-16ESW switch module is older than the `vlan` command in config mode. It k
 | Fa1/7 | 107 SEAT-107 | Seat 107 firewall, outside port |
 | Fa1/8 | 108 SEAT-108 | Seat 108 firewall, outside port |
 | Fa1/9 | 109 SEAT-109 | Seat 109 firewall, outside port |
-| Fa1/10 - 15 | none | unused, shut |
+| Fa1/10 | 110 SEAT-110 | Seat 110 firewall, outside port. VLAN 110 here is local to this router, not the core's GREY. |
+| Fa1/11 - 15 | none | unused, shut |
 | Fa0/0, Fa0/1 | routed | spare, shut |
 
 ## Addresses
@@ -45,6 +46,7 @@ The NM-16ESW switch module is older than the `vlan` command in config mode. It k
 | 192.168.107.0/24 | 107 | 192.168.107.254 | pick one, for example 192.168.107.1 |
 | 192.168.108.0/24 | 108 | 192.168.108.254 | pick one, for example 192.168.108.1 |
 | 192.168.109.0/24 | 109 | 192.168.109.254 | pick one, for example 192.168.109.1 |
+| 192.168.110.0/24 | 110 | 192.168.110.254 | pick one, for example 192.168.110.1 |
 
 Default route: 192.168.32.254 (the core). The core also hands one out over OSPF.
 

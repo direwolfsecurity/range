@@ -12,5 +12,6 @@ vlan 106 name SEAT-106
 vlan 107 name SEAT-107
 vlan 108 name SEAT-108
 vlan 109 name SEAT-109
+vlan 110 name SEAT-110
 apply
 exit
