@@ -320,7 +320,7 @@ ask_root_password() {
 # to have loaded them. This file loads them at every boot of the host; modprobe loads them now.
 # NOT A CONFIRMED FIX (2026-11-30): on the range, ufw in control still failed with
 # "No chain/target/match by name" after loading all of these. Until the cause is found, control
-# runs with FIREWALL="no" (CONTROL_FIREWALL in core.conf). Loading them does no harm.
+# runs without ufw (CONTROL_FIREWALL="auto" in core.conf). Loading them does no harm.
 UFW_MODULES=(nf_conntrack nft_ct nft_log nft_reject_inet nft_reject_ipv4 nft_reject_ipv6
              xt_conntrack xt_limit xt_LOG nf_log_syslog xt_addrtype xt_recent xt_comment
              xt_multiport xt_tcpudp ipt_REJECT ip6t_REJECT xt_hl ip6t_rt)
@@ -503,7 +503,7 @@ set_control_targets() {
                -e "s|^MQTT=\"[^\"]*\"|MQTT=\"$7\"|" \
                -e "s|^FIREWALL=\"[^\"]*\"|FIREWALL=\"$8\"|" "$f"
         grep -E "^(CONTROL_IP|REGISTRAR|GEOIP|WHOIS|DNS|MQTT|FIREWALL)=" "$f" | sed "s/^/   /"' \
-        _ "$(asset_dir control)" "${IP[control]}" "$t_reg" "$t_geo" "$t_who" "$t_dns" "$t_mqtt" "${CONTROL_FIREWALL:-no}"
+        _ "$(asset_dir control)" "${IP[control]}" "$t_reg" "$t_geo" "$t_who" "$t_dns" "$t_mqtt" "${CONTROL_FIREWALL:-auto}"
 }
 
 step_servers() {
