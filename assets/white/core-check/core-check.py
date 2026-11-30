@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import errno
 import hashlib
 import json
 import math
@@ -61,6 +62,7 @@ MAPS_IP = "172.16.11.60"           # maps.lab (offline map tiles)
 MQTT_IP = "172.16.11.83"           # mqtt.lab (Cyber City message broker)
 OXIDIZED_IP = "172.16.12.50"       # config backups (white cell, assets/white/oxidized). No .lab name.
 CONTROL_IP = "172.16.12.40"        # range control server, greyctl (white cell, assets/white/control). No .lab name.
+SYSLOG_IP = "172.16.12.30"         # syslog.lab (white cell, assets/white/syslog)
 CONTROL_PORT = 8443
 
 ROOT_A_NAME = "a.root-servers.net"
@@ -73,6 +75,7 @@ WHOIS_NAME = "whois.lab"
 GEOIP_NAME = "geoip.lab"
 MAPS_NAME = "maps.lab"
 MQTT_NAME = "mqtt.lab"
+SYSLOG_NAME = "syslog.lab"
 
 # The map check asks for one street-level tile over this point (TEST_LAT/TEST_LON in maps.conf).
 MAP_TEST_LAT = 43.7384             # Monaco
@@ -927,6 +930,34 @@ def test_control(asset: Asset) -> list[Check]:
     return checks
 
 
+# ---- syslog (white cell) -----------------------------------------------------------
+def test_syslog(asset: Asset) -> list[Check]:
+    checks: list[Check] = []
+
+    def name():
+        got = lookup_a(SYSLOG_NAME)
+        if SYSLOG_IP in got:
+            return "ok", f"{SYSLOG_NAME} -> {SYSLOG_IP}"
+        if not got:
+            return "warn", (f"{SYSLOG_NAME} is not registered yet. On root-a: cli.php add-a "
+                            f"{SYSLOG_NAME} {SYSLOG_IP}, then registrar-apply")
+        return "fail", f"{SYSLOG_NAME} -> {', '.join(got)} (want {SYSLOG_IP})"
+
+    def tcp():
+        # UDP never answers, so send one line over TCP 514. It lands in /var/log/range/all.log.
+        start = time.monotonic()
+        stamp = time.strftime("%b %d %H:%M:%S")
+        line = f"<14>{stamp} core-check: test line from core-check\n"
+        with socket.create_connection((SYSLOG_IP, 514), timeout=TIMEOUT) as sock:
+            sock.sendall(line.encode())
+        asset.ms = (time.monotonic() - start) * 1000
+        return "ok", "TCP 514 takes a test line (look for 'core-check' in /var/log/range/all.log)"
+
+    run("name", name, checks)
+    run("TCP :514", tcp, checks)
+    return checks
+
+
 def all_assets() -> list[Asset]:
     return [
         Asset("resolver", RESOLVER_IP, "range DNS, air-gapped", 53, test_resolver),
@@ -942,6 +973,7 @@ def all_assets() -> list[Asset]:
         Asset(MQTT_NAME, MQTT_IP, "city message broker", 1883, test_mqtt),
         Asset("oxidized", OXIDIZED_IP, "config backups (white)", 80, test_oxidized),
         Asset("greyctl", CONTROL_IP, "range control (white)", CONTROL_PORT, test_control),
+        Asset(SYSLOG_NAME, SYSLOG_IP, "log collector (white)", 514, test_syslog),
     ]
 
 
@@ -957,7 +989,10 @@ def knock(ip: str, port: int) -> str:
             return "open"
     except ConnectionRefusedError:
         return "refused"
-    except OSError:
+    except OSError as e:
+        # "Packet filtered" / "No route to host": a router or firewall on the way said no.
+        if e.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EACCES, errno.EPERM):
+            return "blocked"
         return "silent"
 
 
@@ -966,6 +1001,11 @@ def check_asset(asset: Asset, strict: bool) -> None:
     if door == "silent":
         asset.status = "DOWN" if strict else "PENDING"
         asset.note = ("nothing answers on port %d" % asset.port) if strict else "not built yet (nothing answers on its address)"
+        return
+    if door == "blocked":
+        asset.status = "DOWN"
+        asset.note = ("a router or firewall on the way blocks it. White cell boxes only answer machines "
+                      "on WHITECELL (172.16.12.x): is this machine there?")
         return
     if door == "refused":
         asset.status = "DOWN"
