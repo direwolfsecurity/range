@@ -90,7 +90,7 @@ bash build-core.sh --go --from servers --only whois
 ## Settings: `core.conf`
 
 One line per box: name, container ID, address, network, cores, memory, disk. The defaults are the range plan
-(root-a 100, ca 101, check 103, root-b 104, resolver 105, rdns 106, whois 107, geoip 108, control 110, mqtt 111).
+(root-a 100, ca 101, check 103, root-b 104, resolver 105, rdns 106, whois 107, geoip 108, control 110, mqtt 111, syslog 112).
 Put a `#` in front of a line to leave a box out. Also there: the template, the storage, the bridge, the VLANs and
 gateways, and the two DNS servers.
 

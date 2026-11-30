@@ -131,6 +131,7 @@ Send a test from another machine: `logger -n syslog.lab -P 514 -d "hello from $(
 
 Tested 2026-11-27 on Ubuntu 24.04 (rsyslog 8.2312) on a test machine: UDP and TCP, the per-address files, a faked `host=` name,
 the MQTT broker forwarding its log here, and re-runs that change nothing.
-Not yet tested: on the range VM on WHITECELL, logs from real tiles, Cisco and pfSense senders, and log rotation over several days.
+Built 2026-11-30 on the range as container 112 on pve5 (WHITECELL), also part of `core/build-core.sh`.
+Not yet tested: logs from real tiles, Cisco and pfSense senders, and log rotation over several days.
 
 Not built yet: DNS query logs from the root servers, and a feed of these logs into ForgeRange for scoring.
