@@ -7,6 +7,7 @@ so teaching by hand and running an exercise from ForgeRange change the range the
 Each request needs a token:  Authorization: Bearer grey_...   (make one: greyctl token add NAME SCOPE)
 Scopes: read (look only), exercise (teams, domains, snapshots), admin (also reset and the "zero" snapshot).
 
+  GET    /v1/health                       (none)    {"ok":true,"service":"greyctl","version":...} for monitoring
   GET    /v1/info                         read      status of every grey server, teams, snapshots
   GET    /v1/lookup?ip=192.168.103.5      read      who owns an address (what GeoIP and whois say)
   GET    /v1/teams                        read
@@ -15,13 +16,21 @@ Scopes: read (look only), exercise (teams, domains, snapshots), admin (also rese
   GET    /v1/domains                      read
   POST   /v1/domains                      exercise  {"name","a"? | "ns"?: ["host" or "host=glue"],"exercise"?}
   DELETE /v1/domains/NAME                 exercise
+  GET    /v1/exercises                    read      every exercise tag in use, with its teams and domains
+  POST   /v1/exercises/TAG/start          exercise  {"teams":[...],"domains":[...],"mqtt"?:{...}}  snapshot first, all or nothing
+  POST   /v1/exercises/TAG/end            exercise  {"restore"?: true}  back to before-TAG (false: only clear TAG)
   POST   /v1/exercises/TAG/clear          exercise  remove every team and domain of one exercise
+  GET    /v1/mqtt                         read      the MQTT broker's mode
+  POST   /v1/mqtt                         exercise  {"mode"?: "open"|"secure", "anonymous_read"?: "yes"|"no"}
+  POST   /v1/mqtt/clear                   exercise  wipe the broker's retained messages
   POST   /v1/apply                        exercise  send everything to every grey server again
   GET    /v1/snapshots                    read
   POST   /v1/snapshots                    exercise  {"name","note"?,"replace"?}   ("zero" needs admin)
   POST   /v1/snapshots/NAME/restore       exercise  ("zero" needs admin)
   DELETE /v1/snapshots/NAME               admin
   POST   /v1/reset                        admin     restore "zero": back to the clean core
+
+The full reference, with every answer's fields, is API.md next to this file.
 
 Answers are JSON. Errors are {"error": "..."} with a 4xx or 5xx code. Changes wait for the
 grey servers to finish (a GeoIP rebuild takes a few seconds), then answer.
@@ -54,7 +63,11 @@ def route(method, path):
         return None
     p = parts[1:]
     simple = {
+        ("GET", "health"): ("health", None),
         ("GET", "info"): ("info", "read"),
+        ("GET", "exercises"): ("exercise_list", "read"),
+        ("GET", "mqtt"): ("mqtt_status", "read"),
+        ("POST", "mqtt"): ("mqtt_set", "exercise"),
         ("GET", "lookup"): ("lookup", "read"),
         ("GET", "teams"): ("team_list", "read"),
         ("POST", "teams"): ("team_add", "exercise"),
@@ -73,15 +86,36 @@ def route(method, path):
         return p[0][:-1] + "_del", scope, p[1]
     if len(p) == 3 and method == "POST" and p[0] == "snapshots" and p[2] == "restore":
         return "snapshot_restore", "exercise", p[1]
-    if len(p) == 3 and method == "POST" and p[0] == "exercises" and p[2] == "clear":
-        return "exercise_clear", "exercise", p[1]
+    if len(p) == 3 and method == "POST" and p[0] == "exercises" and p[2] in ("clear", "start", "end"):
+        return "exercise_" + p[2], "exercise", p[1]
+    if len(p) == 2 and method == "POST" and p == ["mqtt", "clear"]:
+        return "mqtt_clear", "exercise", None
     return None
 
 
 def handle(conf, action, scope, word, query, body):
     """Runs one action. Returns the JSON answer (a dict). Raises GreyError for problems."""
+    if action == "health":
+        tls = bool(conf.get("TLS_CERT")) and os.path.exists(conf.get("TLS_CERT", ""))
+        return {"ok": True, "service": "greyctl", "version": greyctl.VERSION, "tls": tls}
     if action == "info":
         return greyctl.status(conf)
+    if action == "exercise_list":
+        return {"exercises": greyctl.exercise_list(conf)}
+    if action == "exercise_start":
+        return {"started": word, "report": greyctl.exercise_start(conf, word, body)}
+    if action == "exercise_end":
+        restore = body.get("restore", True)
+        if not isinstance(restore, bool):
+            raise greyctl.GreyError("restore must be true or false")
+        return {"ended": word, "report": greyctl.exercise_end(conf, word, restore)}
+    if action == "mqtt_status":
+        return {"mqtt": greyctl.mqtt_status(conf)}
+    if action == "mqtt_set":
+        report = greyctl.mqtt_set(conf, body.get("mode"), body.get("anonymous_read"))
+        return {"report": report, "mqtt": greyctl.mqtt_status(conf)}
+    if action == "mqtt_clear":
+        return {"report": greyctl.mqtt_clear(conf)}
     if action == "lookup":
         return greyctl.lookup(conf, (query.get("ip") or [""])[0])
     if action == "team_list":
@@ -117,7 +151,7 @@ def handle(conf, action, scope, word, query, body):
         greyctl.snapshot_delete(conf, word)
         return {"deleted": word}
     if action == "reset":
-        return {"restored": greyctl.ZERO, "report": greyctl.snapshot_restore(conf, greyctl.ZERO)}
+        return {"restored": greyctl.ZERO, "report": greyctl.reset(conf)}
     raise greyctl.GreyError("not found", 404)
 
 
@@ -150,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
         if found is None:
             return self.send_json(404, {"error": "no such call: %s %s (see GET /v1/info)" % (method, url.path)})
         action, scope, word = found
+        if scope is None:                    # the health check: no token, says nothing about the range
+            return self.send_json(200, handle(conf, action, scope, word, {}, {}))
 
         auth = self.headers.get("Authorization", "")
         who = greyctl.token_check(conf, auth[7:] if auth.startswith("Bearer ") else "")

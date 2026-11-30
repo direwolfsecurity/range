@@ -1,0 +1,6 @@
+# Teams for: greyctl exercise start TAG --plan teams.csv
+# networks: one or more, separated by spaces. a: the domain's address. city: empty = the seat's own city.
+name,networks,org,domain,a,city
+blue1,192.168.103.0/24,Kestrel Freight,kestrel.lab,192.168.103.1,
+blue2,192.168.104.0/24,Osprey Clinics,osprey.lab,192.168.104.1,
+blue3,192.168.105.0/24,Lantern Water Works,lantern.lab,192.168.105.1,Denver
