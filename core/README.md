@@ -51,7 +51,12 @@ each grey server with a lock: it works only from the control server's address an
 - **Tokens.** `greyctl token add kali read`, `greyctl token add forgerange exercise`. Shown once.
 - **Clients.** Trusting the new range root CA on Kali and Windows (`assets/grey/ca/` README step 4).
   A new CA means a new root: clients must trust it again.
-- **The physical gear**: the core switch, the edges, the 5G NTP Pi, and the map server VM (`assets/grey/maps/`).
+- **The physical gear**: the core switch, the edges and the 5G NTP Pi.
+- **VMs.** The script builds containers only. The map server, Oxidized and, on our range, the MQTT broker are VMs
+  built by hand from their own guides. The script still knows about them: `EXTRA_NAMES` registers `maps.lab`, and
+  `MQTT_VM` (mqtt's address) registers `mqtt.lab`, tells greyctl where the broker is, and prints greyctl's locked key
+  line for you to paste on the VM once (`pct exec` can't reach inside a VM). An ID in `BOXES` that belongs to a VM
+  stops the script before it changes anything.
 
 ## First time: put the repo on the Proxmox host
 
@@ -85,7 +90,7 @@ bash build-core.sh --go --from servers --only whois
 ## Settings: `core.conf`
 
 One line per box: name, container ID, address, network, cores, memory, disk. The defaults are the range plan
-(root-a 100, ca 101, check 103, root-b 104, resolver 105, rdns 106, whois 107, geoip 108, control 110, mqtt 111).
+(root-a 100, ca 101, check 103, root-b 104, resolver 105, rdns 106, whois 107, geoip 108, control 110). mqtt (VM 111) is set with `MQTT_VM`.
 Put a `#` in front of a line to leave a box out. Also there: the template, the storage, the bridge, the VLANs and
 gateways, and the two DNS servers.
 

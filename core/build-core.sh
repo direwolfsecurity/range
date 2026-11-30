@@ -274,7 +274,8 @@ step_preflight() {
                 || die "Container $id exists with address '${have:-none}', not ${IP[$name]}. Fix its ID in core.conf."
             where="exists: reuse it, refresh files, run its install again"
         elif id_in_use_elsewhere "$id"; then
-            die "ID $id ($name) is already used by a VM or a container on another node. Pick a free ID in core.conf."
+            die "ID $id ($name) is already used by a VM or a container on another node. This script builds containers only:
+         leave VMs out of BOXES (for mqtt, use MQTT_VM). Otherwise pick a free ID in core.conf."
         else
             local other; other="$(who_has_ip "${IP[$name]}")"
             [[ -z "$other" ]] || die "Container $other already uses ${IP[$name]}. Put $other as $name's ID in core.conf."
@@ -447,7 +448,8 @@ set_control_targets() {
     has geoip  && t_geo="ssh:root@${IP[geoip]}"
     has whois  && t_who="ssh:root@${IP[whois]}"
     has rdns   && t_dns="ssh:root@${IP[rdns]}"
-    has mqtt   && t_mqtt="ssh:root@${IP[mqtt]}"
+    if has mqtt; then t_mqtt="ssh:root@${IP[mqtt]}"
+    elif [[ -n "${MQTT_VM:-}" ]]; then t_mqtt="ssh:root@$MQTT_VM"; fi
     in_ct control bash -c '
         f="$1/control.conf"
         sed -i -e "s|^CONTROL_IP=.*|CONTROL_IP=\"$2\"|" \
@@ -518,6 +520,9 @@ step_names() {
     done
     wanted ca     && register add-a ca.lab "${IP[ca]}"
     wanted mqtt   && register add-a mqtt.lab "${IP[mqtt]}"
+    if ! has mqtt && [[ -n "${MQTT_VM:-}" ]] && { [[ -z "$ONLY" ]] || wanted root-a; }; then
+        register add-a mqtt.lab "$MQTT_VM"
+    fi
     wanted syslog && register add-a syslog.lab "${IP[syslog]}"
     if [[ -z "$ONLY" ]] || wanted root-a; then
         local extra n a
@@ -568,6 +573,11 @@ step_keys() {
     key_target whois  && add_locked_key whois  whois-apply      "$pub"
     key_target geoip  && add_locked_key geoip  geoip-apply      "$pub"
     key_target mqtt   && add_locked_key mqtt   mqtt-apply       "$pub"
+    if ! has mqtt && [[ -n "${MQTT_VM:-}" ]] && wanted control; then
+        # A VM: pct exec can't reach inside it, so this line is pasted by hand (once).
+        info "mqtt.lab is a VM: log in there as root and paste this ONE line (once; it is safe to paste again):"
+        echo "   install -d -m 700 /root/.ssh && grep -qxF '$(printf 'from="%s",restrict,command="/usr/local/sbin/mqtt-apply" %s' "${IP[control]}" "$pub")' /root/.ssh/authorized_keys 2>/dev/null || echo '$(printf 'from="%s",restrict,command="/usr/local/sbin/mqtt-apply" %s' "${IP[control]}" "$pub")' >> /root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys"
+    fi
     logged control in_ct control /usr/local/bin/greyctl status
 }
 
