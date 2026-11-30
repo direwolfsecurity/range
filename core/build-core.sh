@@ -319,7 +319,9 @@ ask_root_password() {
 # Firewall modules. A container can't load kernel modules, so ufw inside one fails
 # ("No chain/target/match by name") unless the Proxmox host has loaded them. This file loads them
 # at every boot of the host; modprobe loads them now.
-UFW_MODULES=(xt_conntrack xt_limit xt_LOG nf_log_syslog xt_addrtype xt_recent xt_comment
+# Ubuntu 24.04's ufw talks to nftables, so the nft_ ones matter most (nft_ct above all).
+UFW_MODULES=(nf_conntrack nft_ct nft_log nft_reject_inet nft_reject_ipv4 nft_reject_ipv6
+             xt_conntrack xt_limit xt_LOG nf_log_syslog xt_addrtype xt_recent xt_comment
              xt_multiport xt_tcpudp ipt_REJECT ip6t_REJECT xt_hl ip6t_rt)
 MODULES_FILE="/etc/modules-load.d/lxc-ufw.conf"
 
