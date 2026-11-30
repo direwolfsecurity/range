@@ -66,10 +66,13 @@ blue2,192.168.104.0/24,Osprey Clinics,osprey.lab,192.168.104.1,
 ```
 
 ```bash
-greyctl exercise start ev7 --plan teams.csv     # snapshot before-ev7, then add the teams
+greyctl exercise start ev7 --plan - < teams.csv   # snapshot before-ev7, then add the teams
 greyctl exercise list                           # what is running
 greyctl exercise end ev7                        # everything back to before-ev7
 ```
+
+greyctl runs as its own `greyctl` user, so `--plan - < FILE` (the shell reads the file as you) works for a plan
+anywhere, even in your home folder. The examples are also installed in `/opt/greyctl/examples/`.
 
 ForgeRange does the same with `POST /v1/exercises/ev7/start` and `POST /v1/exercises/ev7/end`.
 The teams' seat networks keep their 192.168 addresses: greyctl changes who GeoIP, whois and DNS say owns them,
