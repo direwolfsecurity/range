@@ -23,11 +23,14 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the script. Dire Wolf Security
 | mqtt.lab | 172.16.11.83 | name (a warning with the registrar line if `mqtt.lab` is not registered); an MQTT connect with no login, which shows the mode: accepted = open (or secure with anonymous read), "not authorised" = secure |
 | oxidized (white cell) | 172.16.12.50 | the web page answers and asks for a login; the token API answers and asks for a token; with `OXIDIZED_TOKEN` set, every network device is backed up (and how long ago) |
 | greyctl (white cell) | 172.16.12.40 | the range control API answers `/v1/health` over HTTPS trusted by the range root (a warning while it is still plain HTTP, or when its hand-made certificate has under 14 days left); it asks for a token; with `GREYCTL_TOKEN` set, greyctl reaches every grey server it controls and the `zero` snapshot is saved |
+| syslog.lab (white cell) | 172.16.12.30 | name (a warning with the registrar line if `syslog.lab` is not registered); TCP 514 takes a test line, which shows up in `/var/log/range/all.log` as `core-check: test line from core-check` |
 
 Then a **live DNS walk**: it asks root-a directly and follows the referrals by hand (no resolver, no cache),
 once for a name (`whois.lab`) and once backwards for an address (`172.16.11.30` → `check.lab` via `arpa`).
 
-Not checked yet: the NTP/time server (add it when it is built) and the syslog server (UDP gives no answer to check).
+Not checked yet: the NTP/time server (add it when it is built).
+
+**White cell rows** (oxidized, greyctl, syslog.lab) only answer machines on WHITECELL (172.16.12.x): the core's WHITE-PROTECT list blocks everyone else. Run the board from Kali on WHITECELL. If a white row says "a router or firewall on the way blocks it", check which network this machine is on.
 
 ### What the words mean
 
