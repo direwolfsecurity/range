@@ -316,17 +316,18 @@ ask_root_password() {
     done
 }
 
-# Firewall modules. A container can't load kernel modules, so ufw inside one fails
-# ("No chain/target/match by name") unless the Proxmox host has loaded them. This file loads them
-# at every boot of the host; modprobe loads them now.
-# Ubuntu 24.04's ufw talks to nftables, so the nft_ ones matter most (nft_ct above all).
+# Firewall modules. A container can't load kernel modules, so ufw inside one needs the Proxmox host
+# to have loaded them. This file loads them at every boot of the host; modprobe loads them now.
+# NOT A CONFIRMED FIX (2026-11-30): on the range, ufw in control still failed with
+# "No chain/target/match by name" after loading all of these. Until the cause is found, control
+# runs with FIREWALL="no" (CONTROL_FIREWALL in core.conf). Loading them does no harm.
 UFW_MODULES=(nf_conntrack nft_ct nft_log nft_reject_inet nft_reject_ipv4 nft_reject_ipv6
              xt_conntrack xt_limit xt_LOG nf_log_syslog xt_addrtype xt_recent xt_comment
              xt_multiport xt_tcpudp ipt_REJECT ip6t_REJECT xt_hl ip6t_rt)
 MODULES_FILE="/etc/modules-load.d/lxc-ufw.conf"
 
 host_modules() {
-    say "Proxmox host: firewall modules for ufw in the containers"
+    say "Proxmox host: firewall modules for ufw in the containers (may not be enough, see core.conf)"
     local want
     want="$(printf '# Kernel modules that ufw inside the range containers needs (written by build-core.sh).\n'; printf '%s\n' "${UFW_MODULES[@]}")"
     if [[ -f "$MODULES_FILE" ]] && [[ "$(cat "$MODULES_FILE")" == "$want" ]]; then
@@ -484,7 +485,7 @@ step_resolver() {
 
 # Tell control.conf where each grey server is, from core.conf. Runs inside the control box.
 set_control_targets() {
-    (( GO )) || { info "would set REGISTRAR, GEOIP, WHOIS, DNS, MQTT and CONTROL_IP in control.conf from core.conf"; return; }
+    (( GO )) || { info "would set REGISTRAR, GEOIP, WHOIS, DNS, MQTT, FIREWALL and CONTROL_IP in control.conf from core.conf"; return; }
     local t_reg="" t_geo="" t_who="" t_dns="" t_mqtt=""
     has root-a && t_reg="ssh:root@${IP[root-a]}"
     has geoip  && t_geo="ssh:root@${IP[geoip]}"
@@ -499,9 +500,10 @@ set_control_targets() {
                -e "s|^GEOIP=\"[^\"]*\"|GEOIP=\"$4\"|" \
                -e "s|^WHOIS=\"[^\"]*\"|WHOIS=\"$5\"|" \
                -e "s|^DNS=\"[^\"]*\"|DNS=\"$6\"|" \
-               -e "s|^MQTT=\"[^\"]*\"|MQTT=\"$7\"|" "$f"
-        grep -E "^(CONTROL_IP|REGISTRAR|GEOIP|WHOIS|DNS|MQTT)=" "$f" | sed "s/^/   /"' \
-        _ "$(asset_dir control)" "${IP[control]}" "$t_reg" "$t_geo" "$t_who" "$t_dns" "$t_mqtt"
+               -e "s|^MQTT=\"[^\"]*\"|MQTT=\"$7\"|" \
+               -e "s|^FIREWALL=\"[^\"]*\"|FIREWALL=\"$8\"|" "$f"
+        grep -E "^(CONTROL_IP|REGISTRAR|GEOIP|WHOIS|DNS|MQTT|FIREWALL)=" "$f" | sed "s/^/   /"' \
+        _ "$(asset_dir control)" "${IP[control]}" "$t_reg" "$t_geo" "$t_who" "$t_dns" "$t_mqtt" "${CONTROL_FIREWALL:-no}"
 }
 
 step_servers() {
