@@ -20,12 +20,13 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the script. Dire Wolf Security
 | whois.lab | 172.16.11.43 | name; whois on port 43; RDAP; `whois.arin.net` and friends point to it |
 | geoip.lab | 172.16.11.50 | name; `/whoami` knows where you are; the databases download; the geoipupdate endpoint answers |
 | maps.lab | 172.16.11.60 | name (a warning with the registrar line if `maps.lab` is not registered); `/health`; a world tile; a street-level PNG and a vector tile over the test point (Monaco) |
+| mqtt.lab | 172.16.11.83 | name (a warning with the registrar line if `mqtt.lab` is not registered); an MQTT connect with no login, which shows the mode: accepted = open (or secure with anonymous read), "not authorised" = secure |
 | oxidized (white cell) | 172.16.12.50 | the web page answers and asks for a login; the token API answers and asks for a token; with `OXIDIZED_TOKEN` set, every network device is backed up (and how long ago) |
 
 Then a **live DNS walk**: it asks root-a directly and follows the referrals by hand (no resolver, no cache),
 once for a name (`whois.lab`) and once backwards for an address (`172.16.11.30` → `check.lab` via `arpa`).
 
-Not checked yet: the NTP/time server (add it when it is built) and MQTT.
+Not checked yet: the NTP/time server (add it when it is built) and the syslog server (UDP gives no answer to check).
 
 ### What the words mean
 

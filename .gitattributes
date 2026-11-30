@@ -10,6 +10,7 @@
 *.interfaces  text eol=lf
 *.php         text eol=lf
 registrar-apply  text eol=lf
+mqtt-apply       text eol=lf
 assets/**/etc/**  text eol=lf
 
 # Runs on Windows.

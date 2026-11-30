@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# mqtt-apply - let the range control server (greyctl) switch the MQTT broker.
+# Installed to /usr/local/sbin/mqtt-apply by install.sh. Runs as root.
+#
+# greyctl runs it over SSH with a key that can run nothing else:
+#   mqtt-apply status                    print the broker's settings, one "key value" per line
+#   mqtt-apply mode open|secure          switch the mode (does nothing if it is already that mode)
+#   mqtt-apply anonymous-read yes|no     secure mode: may clients with no login read cybercity/# ?
+#   mqtt-apply clear-retained            forget every retained message (the city's last known state)
+# Anything else is refused. It never makes, changes or prints a password.
+# The last line is always "mqtt-apply: ok ..." or "mqtt-apply: <what went wrong>" (exit code not 0).
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+set -euo pipefail
+
+APP="/opt/direwolf-mqtt"
+SAVED="/etc/mosquitto/direwolf-settings"
+PASSWD="/etc/mosquitto/passwd"
+DB="/var/lib/mosquitto/mosquitto.db"
+
+# Over SSH the command the client asked for is in SSH_ORIGINAL_COMMAND; by hand it is "$*".
+request="${SSH_ORIGINAL_COMMAND:-$*}"
+read -r action value extra <<< "$request" || true
+
+# One setting from the saved settings file (what the last install.sh --go used).
+saved() {
+    grep -m1 "^$1=" "$SAVED" 2>/dev/null | cut -d= -f2- || true
+}
+
+# Run the installer from its copy in /opt with one changed option. Its long output goes to a
+# temporary file; only its last lines come back if it fails.
+reinstall() {
+    local log
+    log="$(mktemp)"
+    if bash "$APP/install.sh" --remote --go "$@" > "$log" 2>&1; then
+        rm -f "$log"
+        return 0
+    fi
+    tail -n 5 "$log" >&2
+    rm -f "$log"
+    return 1
+}
+
+[[ -z "${extra:-}" ]] || { echo "mqtt-apply: too many words in '$request'" >&2; exit 64; }
+
+case "${action:-}" in
+    status)
+        [[ -z "${value:-}" ]] || { echo "mqtt-apply: status takes no value" >&2; exit 64; }
+        echo "mode $(saved MODE)"
+        echo "anonymous_read $(saved ANONYMOUS_READ)"
+        echo "tls $(saved TLS)"
+        echo "service $(systemctl is-active mosquitto.service 2>/dev/null || true)"
+        echo "users $( [[ -f "$PASSWD" ]] && cut -d: -f1 "$PASSWD" | tr '\n' ' ' | sed 's/ $//' )"
+        echo "mqtt-apply: ok"
+        ;;
+    mode)
+        [[ "${value:-}" == "open" || "${value:-}" == "secure" ]] \
+            || { echo "mqtt-apply: mode must be open or secure" >&2; exit 64; }
+        if [[ "$(saved MODE)" == "$value" ]]; then
+            echo "mqtt-apply: ok, already $value"
+            exit 0
+        fi
+        reinstall --mode "$value" || { echo "mqtt-apply: switching to $value failed, see /var/log/mosquitto/mosquitto.log" >&2; exit 1; }
+        echo "mqtt-apply: ok, mode $value"
+        ;;
+    anonymous-read)
+        [[ "${value:-}" == "yes" || "${value:-}" == "no" ]] \
+            || { echo "mqtt-apply: anonymous-read must be yes or no" >&2; exit 64; }
+        if [[ "$(saved ANONYMOUS_READ)" == "$value" ]]; then
+            echo "mqtt-apply: ok, anonymous_read already $value"
+            exit 0
+        fi
+        reinstall --anonymous-read "$value" || { echo "mqtt-apply: changing anonymous-read failed" >&2; exit 1; }
+        echo "mqtt-apply: ok, anonymous_read $value"
+        ;;
+    clear-retained)
+        [[ -z "${value:-}" ]] || { echo "mqtt-apply: clear-retained takes no value" >&2; exit 64; }
+        # Mosquitto writes its retained messages to the file when it stops, so stop it first,
+        # then remove the file. Tiles reconnect within seconds and publish their state again.
+        systemctl stop mosquitto.service
+        rm -f "$DB"
+        systemctl start mosquitto.service
+        systemctl is-active -q mosquitto.service || { echo "mqtt-apply: mosquitto did not start again" >&2; exit 1; }
+        echo "mqtt-apply: ok, retained messages cleared"
+        ;;
+    *)
+        echo "mqtt-apply: only status, mode, anonymous-read and clear-retained are allowed (got '$request')" >&2
+        exit 64
+        ;;
+esac

@@ -13,6 +13,9 @@
 # Other options: --tls yes|no   --anonymous-read yes|no   --syslog HOST (or --syslog none)
 #   Options you give with --go are remembered for the next run. --forget goes back to mqtt.conf.
 #
+# It also installs mqtt-apply, which lets the range control server (greyctl) switch the mode
+# over SSH. mqtt-apply runs a copy of this script from /opt/direwolf-mqtt with --remote.
+#
 # Safe to run again. Files it replaces are first copied to /var/backups/direwolf-mqtt/.
 # Passwords are never saved in plain text. Only their hashes are kept, in /etc/mosquitto/passwd.
 #
@@ -42,6 +45,8 @@ OPT_TLS=""
 OPT_ANON=""
 OPT_SYSLOG=""
 FORGET=0
+REMOTE=0          # set by mqtt-apply: never make passwords, no packages, no status check at the end
+APP="/opt/direwolf-mqtt"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -54,7 +59,8 @@ while [[ $# -gt 0 ]]; do
         --syslog)         OPT_SYSLOG="${2:-}"; shift ;;
         --new-password)   NEW_PASSWORD_FOR="${2:-}"; shift ;;
         --forget)         FORGET=1 ;;
-        -h|--help)        sed -n '2,20p' "$0"; exit 0 ;;
+        --remote)         REMOTE=1 ;;
+        -h|--help)        sed -n '2,23p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
     esac
     shift
@@ -350,7 +356,9 @@ echo "   syslog copy:    ${SYSLOG_HOST:-off}"
 
 # ---- 1. Packages ----
 say "1. Packages"
-if command -v mosquitto >/dev/null && command -v mosquitto_passwd >/dev/null && command -v mosquitto_sub >/dev/null; then
+if (( REMOTE )); then
+    echo "   skipped (mqtt-apply)"
+elif command -v mosquitto >/dev/null && command -v mosquitto_passwd >/dev/null && command -v mosquitto_sub >/dev/null; then
     echo "   already installed: mosquitto, mosquitto-clients"
 else
     run apt-get update
@@ -370,7 +378,9 @@ for name in "${USER_NAMES[@]}"; do
         printf '   has a password: %s\n' "$name"
         continue
     fi
-    if (( GO )); then
+    if (( REMOTE )); then
+        printf '   skipped (no password yet; run install.sh --go on the broker): %s\n' "$name"
+    elif (( GO )); then
         pw="$(make_password)"
         mosquitto_passwd -b "$PASSWD_FILE" "$name" "$pw"
         NEW_LOGINS+=("$name  $pw")
@@ -425,6 +435,21 @@ if (( GO )); then
         "$MODE" "$TLS" "$ANONYMOUS_READ" "$SYSLOG_HOST" > "$SAVED_FILE"
 fi
 
+# ---- 4b. mqtt-apply, and the copy of this folder it runs ----
+say "4b. mqtt-apply (for greyctl)"
+if [[ "$HERE" != "$APP" ]]; then
+    # Copying these files does not need a broker restart, so CHANGED is put back afterwards.
+    before=$CHANGED
+    put "$HERE/install.sh" "$APP/install.sh" 0755
+    put "$HERE/mqtt.conf"  "$APP/mqtt.conf"  0644
+    put "$HERE/users.conf" "$APP/users.conf" 0644
+    put "$HERE/tools/mqtt-apply" "$APP/tools/mqtt-apply" 0755
+    put "$HERE/tools/mqtt-apply" /usr/local/sbin/mqtt-apply 0755
+    CHANGED=$before
+else
+    echo "   running from $APP: nothing to copy"
+fi
+
 # ---- 5. Copy of the log to the range syslog server ----
 say "5. Syslog copy"
 if [[ -n "$SYSLOG_HOST" ]]; then
@@ -468,8 +493,10 @@ if (( GO )); then
         for l in "${NEW_LOGINS[@]}"; do echo "   $l"; done
         echo "   Lost one? sudo bash install.sh --new-password <name> --go"
     fi
-    sleep 2
-    check
+    if (( ! REMOTE )); then
+        sleep 2
+        check
+    fi
 else
     say "Test mode finished. Nothing changed. Run again with --go."
 fi
