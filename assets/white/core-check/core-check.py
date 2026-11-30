@@ -57,6 +57,7 @@ CHECK_IP = "172.16.11.30"          # check.lab
 WHOIS_IP = "172.16.11.43"          # whois.lab
 GEOIP_IP = "172.16.11.50"          # geoip.lab
 MAPS_IP = "172.16.11.60"           # maps.lab (offline map tiles)
+MQTT_IP = "172.16.11.83"           # mqtt.lab (Cyber City message broker)
 OXIDIZED_IP = "172.16.12.50"       # config backups (white cell, assets/white/oxidized). No .lab name.
 
 ROOT_A_NAME = "a.root-servers.net"
@@ -68,6 +69,7 @@ CHECK_NAME = "check.lab"
 WHOIS_NAME = "whois.lab"
 GEOIP_NAME = "geoip.lab"
 MAPS_NAME = "maps.lab"
+MQTT_NAME = "mqtt.lab"
 
 # The map check asks for one street-level tile over this point (TEST_LAT/TEST_LON in maps.conf).
 MAP_TEST_LAT = 43.7384             # Monaco
@@ -750,6 +752,52 @@ def test_maps(asset: Asset) -> list[Check]:
     return checks
 
 
+# ---- MQTT broker -----------------------------------------------------------------
+def mqtt_connect_code(ip: str, port: int = 1883) -> int:
+    """Send an MQTT 3.1.1 CONNECT with no login and return the broker's answer code.
+    0 = accepted, 5 = not authorised (a login is needed)."""
+    client_id = b"core-check-%d" % (os.getpid() % 10000)
+    variable = b"\x00\x04MQTT" + bytes([4, 0x02]) + struct.pack(">H", 10)   # level 4, clean session, keepalive 10 s
+    payload = struct.pack(">H", len(client_id)) + client_id
+    body = variable + payload
+    packet = bytes([0x10, len(body)]) + body                                  # short packet: one length byte is enough
+    with socket.create_connection((ip, port), timeout=TIMEOUT) as sock:
+        sock.sendall(packet)
+        reply = recv_exact(sock, 4)
+        if reply[0] != 0x20:
+            raise ValueError("not an MQTT answer")
+        if reply[3] == 0:
+            sock.sendall(b"\xe0\x00")                                         # DISCONNECT, politely
+        return reply[3]
+
+
+def test_mqtt(asset: Asset) -> list[Check]:
+    checks: list[Check] = []
+
+    def name():
+        got = lookup_a(MQTT_NAME)
+        if MQTT_IP in got:
+            return "ok", f"{MQTT_NAME} -> {MQTT_IP}"
+        if not got:
+            return "warn", (f"{MQTT_NAME} is not registered yet. On root-a: cli.php add-a "
+                            f"{MQTT_NAME} {MQTT_IP}, then registrar-apply")
+        return "fail", f"{MQTT_NAME} -> {', '.join(got)} (want {MQTT_IP})"
+
+    def connect():
+        start = time.monotonic()
+        code = mqtt_connect_code(MQTT_IP)
+        asset.ms = (time.monotonic() - start) * 1000
+        if code == 0:
+            return "ok", "MQTT answers; no login needed (open mode, or secure with anonymous read)"
+        if code == 5:
+            return "ok", "MQTT answers; a login is needed (secure mode)"
+        return "fail", f"MQTT refused the connection with code {code}"
+
+    run("name", name, checks)
+    run("MQTT :1883", connect, checks)
+    return checks
+
+
 # ---- config backups (Oxidized) -------------------------------------------------
 def age_words(iso: str | None) -> str:
     """ "2026-11-29T23:56:42Z" -> "12 min ago" """
@@ -813,6 +861,7 @@ def all_assets() -> list[Asset]:
         Asset(WHOIS_NAME, WHOIS_IP, "whois + RDAP", 43, test_whois),
         Asset(GEOIP_NAME, GEOIP_IP, "GeoIP databases", 80, test_geoip),
         Asset(MAPS_NAME, MAPS_IP, "offline map tiles", 80, test_maps),
+        Asset(MQTT_NAME, MQTT_IP, "city message broker", 1883, test_mqtt),
         Asset("oxidized", OXIDIZED_IP, "config backups (white)", 80, test_oxidized),
     ]
 
