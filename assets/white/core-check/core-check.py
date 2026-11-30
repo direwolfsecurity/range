@@ -21,6 +21,9 @@
 #
 # Exit code: 0 = everything that is built works, 1 = something is down or broken.
 #
+# Also checks the white cell config backup server (Oxidized). With OXIDIZED_TOKEN set in the
+# shell it also shows whether every network device is backed up.
+#
 # Not checked yet (on purpose): the NTP/time server. Add it here when it is built.
 #
 # License: GPL-3.0, Dire Wolf Security.
@@ -28,6 +31,7 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import hashlib
 import json
 import math
@@ -53,6 +57,7 @@ CHECK_IP = "172.16.11.30"          # check.lab
 WHOIS_IP = "172.16.11.43"          # whois.lab
 GEOIP_IP = "172.16.11.50"          # geoip.lab
 MAPS_IP = "172.16.11.60"           # maps.lab (offline map tiles)
+OXIDIZED_IP = "172.16.12.50"       # config backups (white cell, assets/white/oxidized). No .lab name.
 
 ROOT_A_NAME = "a.root-servers.net"
 ROOT_B_NAME = "b.root-servers.net"
@@ -68,6 +73,11 @@ MAPS_NAME = "maps.lab"
 MAP_TEST_LAT = 43.7384             # Monaco
 MAP_TEST_LON = 7.4246
 MAP_STYLE = "osm-bright"           # DEFAULT_STYLE in maps.conf
+
+# Optional: an Oxidized API token with scope "read" (install.sh --token NAME read on the backup server).
+# Set it in the shell, not here:  export OXIDIZED_TOKEN=oxi_...   Without it the board only checks that the
+# backup server answers and asks for a login. The token is never printed.
+OXIDIZED_TOKEN = os.environ.get("OXIDIZED_TOKEN", "")
 
 # TLDs the two roots host for the registrar (setup-registrar.sh --tlds).
 TLDS = ["com", "net", "org", "edu", "gov", "lab"]
@@ -298,7 +308,8 @@ class WebReply:
 
 
 def http_get(ip: str, host: str, path: str, port: int = 80,
-             tls_root_pem: str | None = None, max_bytes: int = 2_000_000) -> WebReply:
+             tls_root_pem: str | None = None, max_bytes: int = 2_000_000,
+             headers: dict | None = None) -> WebReply:
     sock = socket.create_connection((ip, port), timeout=TIMEOUT)
     hours_left = None
     if tls_root_pem is not None:
@@ -312,7 +323,9 @@ def http_get(ip: str, host: str, path: str, port: int = 80,
         if not_after:
             hours_left = (ssl.cert_time_to_seconds(not_after) - time.time()) / 3600
     with sock:
-        request = f"GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: direwolf-core-check\r\nConnection: close\r\n\r\n"
+        extra = "".join(f"{k}: {v}\r\n" for k, v in (headers or {}).items())
+        request = (f"GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: direwolf-core-check\r\n"
+                   f"{extra}Connection: close\r\n\r\n")
         sock.sendall(request.encode())
         raw = b""
         while len(raw) < max_bytes:
@@ -737,6 +750,57 @@ def test_maps(asset: Asset) -> list[Check]:
     return checks
 
 
+# ---- config backups (Oxidized) -------------------------------------------------
+def age_words(iso: str | None) -> str:
+    """ "2026-11-29T23:56:42Z" -> "12 min ago" """
+    if not iso:
+        return "never"
+    then = calendar.timegm(time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ"))
+    minutes = max(0, int((time.time() - then) / 60))
+    if minutes < 120:
+        return f"{minutes} min ago"
+    return f"{minutes // 60} h ago"
+
+
+def test_oxidized(asset: Asset) -> list[Check]:
+    checks: list[Check] = []
+
+    def web():
+        start = time.monotonic()
+        reply = http_get(OXIDIZED_IP, OXIDIZED_IP, "/")
+        asset.ms = (time.monotonic() - start) * 1000
+        if reply.status == 401:
+            return "ok", "web page answers and asks for a login"
+        if reply.status == 403:
+            return "fail", "403: this machine is not in API_ALLOW (oxidized.conf)"
+        return "fail", f"web page -> {reply.status} (want 401 without a login)"
+
+    def api():
+        reply = http_get(OXIDIZED_IP, OXIDIZED_IP, "/v1/info")
+        if reply.status == 401:
+            return "ok", "token API answers and asks for a token"
+        return "fail", f"/v1/info -> {reply.status} (502 = the API service is down)"
+
+    def backups():
+        reply = http_get(OXIDIZED_IP, OXIDIZED_IP, "/v1/status",
+                         headers={"Authorization": "Bearer " + OXIDIZED_TOKEN})
+        if reply.status == 401:
+            return "fail", "OXIDIZED_TOKEN is not a good token"
+        if reply.status != 200:
+            return "fail", f"/v1/status -> {reply.status}"
+        s = json.loads(reply.body)
+        if s["healthy"]:
+            return "ok", f"{s['ok']} of {s['devices']} devices backed up, newest {age_words(s['newest_attempt'])}"
+        problems = s["failing"] + s["never"] + s["late"]
+        return "fail", f"{s['ok']} of {s['devices']} backed up; not: {', '.join(problems)}"
+
+    run("web page", web, checks)
+    run("API", api, checks)
+    if OXIDIZED_TOKEN:
+        run("backups", backups, checks)
+    return checks
+
+
 def all_assets() -> list[Asset]:
     return [
         Asset("resolver", RESOLVER_IP, "range DNS, air-gapped", 53, test_resolver),
@@ -749,6 +813,7 @@ def all_assets() -> list[Asset]:
         Asset(WHOIS_NAME, WHOIS_IP, "whois + RDAP", 43, test_whois),
         Asset(GEOIP_NAME, GEOIP_IP, "GeoIP databases", 80, test_geoip),
         Asset(MAPS_NAME, MAPS_IP, "offline map tiles", 80, test_maps),
+        Asset("oxidized", OXIDIZED_IP, "config backups (white)", 80, test_oxidized),
     ]
 
 

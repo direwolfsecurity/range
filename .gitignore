@@ -40,3 +40,4 @@ __pycache__/
 
 # gencfg.py output: built per class, never committed
 network/out/
+__pycache__/
