@@ -137,14 +137,17 @@ and only from this server's address.
 1. On root-a, add the registrar's remote command once (new registrar builds already have it).
    The `git pull` needs internet DNS on root-a for a few minutes; switch it back to `172.16.11.10` afterwards:
    ```bash
-   cd ~/range/assets/grey/root-dns/registrar && git pull && sudo bash install-remote.sh
+   cd ~/range/assets/grey/root-dns/registrar && git pull && bash install-remote.sh    # as root; add sudo if you are not root
    ```
    GeoIP, whois, reverse DNS and MQTT install their own (`geoip-apply`, `whois-apply`, `dns-apply`, `mqtt-apply`) every time their `install.sh --go` runs.
 2. On this server, print the lines to add:
    ```bash
    sudo bash install.sh --keys
    ```
-3. Paste each line on its grey server. `control.conf` already has `REGISTRAR`, `GEOIP`, `WHOIS` and `DNS`; set `MQTT`
+3. Paste each line **on its own grey server** (check with `hostname` first), logged in as root. The grey containers
+   log you in as root and have no `sudo`; the lines don't need it. Each line makes `/root/.ssh` if it is missing,
+   adds the key, and shows it back. Tip: Proxmox's web console clears itself when you leave it; working from a
+   pve5 shell over SSH (`pct enter <id>`) keeps what you copied in view. `control.conf` already has `REGISTRAR`, `GEOIP`, `WHOIS` and `DNS`; set `MQTT`
    when the broker is built. Then `sudo bash install.sh --go`.
 4. `greyctl status` should say `ok` for each one.
 
