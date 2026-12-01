@@ -613,6 +613,9 @@ add_locked_key() {   # $1 box name, $2 the one command, $3 the public key
     printf '%s\n' "$line" > "$WORK_DIR/keyline"
     put_in_box "$name" "$WORK_DIR/keyline" /root/.build-core-keyline
     rm -f "$WORK_DIR/keyline"
+    # On pve5, pct exec on geoip ended with exit code 129 (a hangup) AFTER the key was written
+    # (2026-12-01; cause not found). So the result is checked in the box, not the exit code.
+    local rc=0
     in_ct "$name" bash -c '
         set -e
         install -d -m 700 /root/.ssh
@@ -622,8 +625,17 @@ add_locked_key() {   # $1 box name, $2 the one command, $3 the public key
         cat /root/.build-core-keyline >> "$f.new"
         rm -f /root/.build-core-keyline
         chmod 600 "$f.new"
-        mv "$f.new" "$f"' _ "$cmd"
-    ok "$name: greyctl may run $cmd"
+        mv "$f.new" "$f"' _ "$cmd" || rc=$?
+    local tries
+    for tries in 1 2 3; do
+        if in_ct "$name" grep -qxF "$line" /root/.ssh/authorized_keys; then
+            (( rc == 0 )) || info "$name: pct exec ended with exit code $rc, but the key line is in place"
+            ok "$name: greyctl may run $cmd"
+            return 0
+        fi
+        sleep 1
+    done
+    die "$name: greyctl's key line is not in /root/.ssh/authorized_keys (pct exec exit code $rc)"
 }
 
 step_keys() {
