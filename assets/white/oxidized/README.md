@@ -47,8 +47,17 @@ ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa \
 ```
 
 **Firepowers:** list them in `devices.local.csv`. Use model `firelinuxos` if they run FTD, or `asa` if they run ASA
-code. If they have their own login, put them in their own group (4th column, for example `firepower`) and give
-that group its own login (step 5).
+code. They have their own login, so they go in their own group (4th column, `firepower`) with its own login (step 5).
+On the range Firepowers that user is `admin`, not `dwadmin`. Each ASA must also allow SSH from this server on its
+management port and route back to it:
+
+```
+configure terminal
+ssh <INFRA_IP> 255.255.255.255 management          # this server's first card
+route management <INFRA_NET> 255.255.255.0 <management network gateway>
+end
+write memory
+```
 
 ## What you need
 
@@ -137,7 +146,7 @@ Oxidized restarts and tries every device at once.
 ```bash
 sudo nano /etc/direwolf-oxidized/devices.local.csv     # one line per device: name,address,model,group
 sudo bash install.sh --go
-sudo bash install.sh --login firepower                 # only if that group has a different login
+sudo bash install.sh --login firepower                 # the range Firepowers: user admin, not dwadmin
 ```
 
 ### 6. Logins for people and for ForgeRange
