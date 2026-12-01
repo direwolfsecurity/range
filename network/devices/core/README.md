@@ -24,11 +24,11 @@ It does five jobs:
 | Fa1/0/31 - 35 | 999 | unused, shut |
 | Fa1/0/36 | 340 CITY | City wireless access point |
 | Fa1/0/37 - 40 | 340 CITY | City wired tiles |
-| Fa1/0/41 - 46 | 999 | unused, shut |
+| Fa1/0/41 - 44, 46 | 999 | unused, shut |
+| Fa1/0/45 | trunk: 110, 120, 130, 340, 410, 420 (native 999) | Proxmox host (pve5), 2nd NIC |
 | Fa1/0/47 | 310 TRANSIT-1 | EDGE-1 Fa1/0 |
 | Fa1/0/48 | 320 TRANSIT-2 | EDGE-2 Fa1/0 |
-| Gi1/0/1 | trunk: 110, 120, 130, 340, 410, 420 (native 999) | Proxmox host, 2nd NIC |
-| Gi1/0/2 | 999 | reserved for a 2nd link to the Proxmox host, shut |
+| Gi1/0/1 - 2 | 999 | reserved for a faster link to the Proxmox host, shut |
 | Gi1/0/3 - 4 | 999 | unused, shut |
 
 ## Addresses on the core
@@ -43,7 +43,7 @@ It does five jobs:
 | Vlan330 UPLINK | 192.168.33.254/24. Default route to 192.168.33.1. |
 | Vlan340 CITY | 192.168.34.254/24 |
 | Vlan410 TARGETS-A | 192.168.200.254/24 |
-| Vlan420 TARGETS-B | 192.168.210.254/24 |
+| Vlan420 TARGETS-B | 192.168.220.254/24 (moved from .210, which is seat 2-10) |
 
 ## The outside gateway
 
@@ -51,7 +51,7 @@ Whatever is on the other end of the red cable needs:
 
 - an address of 192.168.33.1/24 on that port, and
 - static routes back to the range through 192.168.33.254: 172.16.11.0/24, 172.16.12.0/24, 172.16.13.0/24,
-  192.168.34.0/24, 192.168.200.0/24, 192.168.210.0/24, and the seat networks 192.168.101-110 and 192.168.201-207.
+  192.168.34.0/24, 192.168.200.0/24, 192.168.220.0/24, and the seat networks 192.168.101-115 and 192.168.201-215.
 
 If the outside gateway can hand out VPN addresses to a red team, use 10.250.250.0/24. That is the pool the
 red-team access lists allow.

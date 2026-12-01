@@ -57,7 +57,7 @@ Clients should ignore fields they do not know.
 Tags, team names and snapshot names: lower-case letters, digits and `-`, up to 32 characters
 (an exercise tag up to 25, because its snapshot is `before-{tag}`).
 
-Team networks must be seat networks (192.168.101-109 and 201-207, each a `/24`) or networks the registry does not use.
+Team networks must be seat networks (192.168.101-115 and 201-215, each a `/24`) or networks the registry does not use.
 Grey, white, red, transit, city and target networks are refused, so an exercise can never break the core.
 greyctl changes what GeoIP, whois, DNS and the registrar say about a network. It does not change routing.
 

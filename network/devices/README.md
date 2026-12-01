@@ -9,8 +9,8 @@ for your own.
 | Folder | Device | Job |
 |---|---|---|
 | [`core/`](core/) | Catalyst 3750v2-48PS (48-port layer 3 switch) | The middle of the range. Gateway for every shared network, DHCP for the city, the one cable to the outside world. |
-| [`edge-1/`](edge-1/) | Cisco 2811 + NM-16ESW (16-port switch module) | Seat firewalls 201-207. |
-| [`edge-2/`](edge-2/) | Cisco 2811 + NM-16ESW | Seat firewalls 101-110. |
+| [`edge-1/`](edge-1/) | Cisco 2811 + NM-16ESW (16-port switch module) | Seat row 1: firewalls 1-01 to 1-15 (192.168.101-115). |
+| [`edge-2/`](edge-2/) | Cisco 2811 + NM-16ESW | Seat row 2: firewalls 2-01 to 2-15 (192.168.201-215). |
 
 The classroom switches are **not** here. They belong to the school network, not the range.
 
@@ -21,13 +21,13 @@ The classroom switches are **not** here. They belong to the school network, not 
                           |
                  red cable, Fa1/0/30, VLAN 330
                           |
-   GREY, WHITE, RED --- CORE --- Gi1/0/1 trunk --- Proxmox host (grey/white VMs)
+   GREY, WHITE, RED --- CORE --- Fa1/0/45 trunk --- Proxmox host (grey/white VMs)
    TARGETS, CITY          |
              Fa1/0/47     |     Fa1/0/48
             VLAN 310      |     VLAN 320
                 |                   |
              EDGE-1              EDGE-2
-          seats 201-207       seats 101-110
+          seats 101-115       seats 201-215
 ```
 
 ## Address plan
@@ -44,10 +44,10 @@ Every shared network's gateway is `.254` on the core.
 | 330 | UPLINK | 192.168.33.0/24 | CORE .254, outside gateway .1 | The one way out |
 | 340 | CITY | 192.168.34.0/24 | CORE .254 | Cyber City tiles. DHCP .100-.150. |
 | 410 | TARGETS-A | 192.168.200.0/24 | CORE .254 | Physical targets |
-| 420 | TARGETS-B | 192.168.210.0/24 | CORE .254 | Target VMs on the Proxmox host (trunk only, no access ports) |
+| 420 | TARGETS-B | 192.168.220.0/24 | CORE .254 | Target VMs on the Proxmox host (trunk only, no access ports) |
 | 999 | PARKED | none | none | Unused ports and the trunk's native VLAN |
-| 201-207 | SEAT-201 ... | 192.168.201.0/24 ... 192.168.207.0/24 | EDGE-1 .254 | Seat firewall outside networks |
-| 101-110 | SEAT-101 ... | 192.168.101.0/24 ... 192.168.110.0/24 | EDGE-2 .254 | Seat firewall outside networks (VLANs local to EDGE-2) |
+| 101-115 | SEAT-1-01 ... | 192.168.101.0/24 ... 192.168.115.0/24 | EDGE-1 .254 | Seat row 1 firewall outside networks (VLANs local to EDGE-1). 1-14 is the instructor demo pod, 1-15 spare. |
+| 201-215 | SEAT-2-01 ... | 192.168.201.0/24 ... 192.168.215.0/24 | EDGE-2 .254 | Seat row 2 firewall outside networks (VLANs local to EDGE-2). 2-13 to 2-15 spare. |
 
 Seat VLANs live only on their edge router. The core learns the seat networks from the edges over OSPF.
 
@@ -78,21 +78,23 @@ The first hop that fails is the problem.
 ```
 ip route                          # default route must be the .254 of your own network
 ping -c 2 172.16.12.254           # your gateway (use 172.16.11.254 on GREY)
-ping -c 2 192.168.32.1            # EDGE-2, one hop past the core
-ping -c 2 192.168.101.254         # EDGE-2's seat 101 gateway
+ping -c 2 192.168.31.1            # EDGE-1, one hop past the core (EDGE-2 is 192.168.32.1)
+ping -c 2 192.168.101.254         # EDGE-1's gateway for seat 1-01
 traceroute -n 192.168.101.254     # shows the last router that answered
 ```
 
 **2. On the core** (`ssh core`):
 
 ```
-show ip route 192.168.101.0       ! must say "via 192.168.32.1". "Subnet not in table" = the core never learned it.
+show ip route 192.168.101.0       ! must say "via 192.168.31.1" (201-215: via 192.168.32.1). "Subnet not in table" = the core never learned it.
 show ip ospf neighbor             ! two neighbors, 192.168.31.1 and 192.168.32.1, both FULL
 show ip interface brief | include Vlan3
 show running-config | section router
 ```
 
-- No `router ospf` in the running config, or no neighbors: the cleaned configs may not be loaded yet, or the
+- Only one neighbor: look at `show interfaces status` on the core. `notconnect` on Fa1/0/47 or Fa1/0/48 means a
+  cable is out or that edge is off. (In our room a student had unplugged EDGE-1.)
+- No `router ospf` in the running config, or no neighbors at all: the configs may not be loaded yet, or the
   switch refused `router ospf` (some 3750 software images can't do OSPF). Use the static routes below.
 - Neighbor stuck in `INIT` or `EXSTART`: check the transit VLAN on both ends (core Fa1/0/48 and EDGE-2 Fa1/0 in VLAN 320).
 
@@ -120,23 +122,36 @@ static default route to the core, so nothing changes there.
 
 ```
 conf t
-ip route 192.168.101.0 255.255.255.0 192.168.32.1
-ip route 192.168.102.0 255.255.255.0 192.168.32.1
-ip route 192.168.103.0 255.255.255.0 192.168.32.1
-ip route 192.168.104.0 255.255.255.0 192.168.32.1
-ip route 192.168.105.0 255.255.255.0 192.168.32.1
-ip route 192.168.106.0 255.255.255.0 192.168.32.1
-ip route 192.168.107.0 255.255.255.0 192.168.32.1
-ip route 192.168.108.0 255.255.255.0 192.168.32.1
-ip route 192.168.109.0 255.255.255.0 192.168.32.1
-ip route 192.168.110.0 255.255.255.0 192.168.32.1
-ip route 192.168.201.0 255.255.255.0 192.168.31.1
-ip route 192.168.202.0 255.255.255.0 192.168.31.1
-ip route 192.168.203.0 255.255.255.0 192.168.31.1
-ip route 192.168.204.0 255.255.255.0 192.168.31.1
-ip route 192.168.205.0 255.255.255.0 192.168.31.1
-ip route 192.168.206.0 255.255.255.0 192.168.31.1
-ip route 192.168.207.0 255.255.255.0 192.168.31.1
+ip route 192.168.101.0 255.255.255.0 192.168.31.1
+ip route 192.168.102.0 255.255.255.0 192.168.31.1
+ip route 192.168.103.0 255.255.255.0 192.168.31.1
+ip route 192.168.104.0 255.255.255.0 192.168.31.1
+ip route 192.168.105.0 255.255.255.0 192.168.31.1
+ip route 192.168.106.0 255.255.255.0 192.168.31.1
+ip route 192.168.107.0 255.255.255.0 192.168.31.1
+ip route 192.168.108.0 255.255.255.0 192.168.31.1
+ip route 192.168.109.0 255.255.255.0 192.168.31.1
+ip route 192.168.110.0 255.255.255.0 192.168.31.1
+ip route 192.168.111.0 255.255.255.0 192.168.31.1
+ip route 192.168.112.0 255.255.255.0 192.168.31.1
+ip route 192.168.113.0 255.255.255.0 192.168.31.1
+ip route 192.168.114.0 255.255.255.0 192.168.31.1
+ip route 192.168.115.0 255.255.255.0 192.168.31.1
+ip route 192.168.201.0 255.255.255.0 192.168.32.1
+ip route 192.168.202.0 255.255.255.0 192.168.32.1
+ip route 192.168.203.0 255.255.255.0 192.168.32.1
+ip route 192.168.204.0 255.255.255.0 192.168.32.1
+ip route 192.168.205.0 255.255.255.0 192.168.32.1
+ip route 192.168.206.0 255.255.255.0 192.168.32.1
+ip route 192.168.207.0 255.255.255.0 192.168.32.1
+ip route 192.168.208.0 255.255.255.0 192.168.32.1
+ip route 192.168.209.0 255.255.255.0 192.168.32.1
+ip route 192.168.210.0 255.255.255.0 192.168.32.1
+ip route 192.168.211.0 255.255.255.0 192.168.32.1
+ip route 192.168.212.0 255.255.255.0 192.168.32.1
+ip route 192.168.213.0 255.255.255.0 192.168.32.1
+ip route 192.168.214.0 255.255.255.0 192.168.32.1
+ip route 192.168.215.0 255.255.255.0 192.168.32.1
 end
 copy running-config startup-config
 ```
