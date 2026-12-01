@@ -142,13 +142,22 @@ range_dns_for() { if [[ "$1" == resolver ]]; then echo "127.0.0.1"; else echo "$
 # pct exec starts with almost no PATH (that is why greyctl needs its full path there), so every
 # command runs through bash with a normal PATH. pct exec passes our input on to the box, so
 # in_ct and in_dir give it none (otherwise it would eat the lines of a loop around it).
-# To send data INTO a box, pipe it into "pct exec ID -- ..." itself. A pipe AFTER pct exec
-# runs here on the Proxmox host, not in the box.
+# Data goes INTO a box only as a file, with put_in_box (pct push), never through a pipe into
+# pct exec: on pve5 that pipe sometimes broke half way (exit codes 141 and 129, 2026-12-01).
+# A pipe AFTER pct exec runs here on the Proxmox host, not in the box.
 BOX_ENV='export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive'
 
 in_ct() {   # $1 box name, then the command and its arguments
     local name="$1"; shift
     pct exec "${ID[$name]}" -- bash -c "$BOX_ENV; \"\$@\"" _ "$@" < /dev/null
+}
+
+# Our own folder on this host for files on their way into a box. Root only; emptied at the end.
+WORK_DIR="$(mktemp -d /root/.build-core.XXXXXX)"
+chmod 700 "$WORK_DIR"
+
+put_in_box() {   # $1 box name, $2 file on this host, $3 path in the box (made mode 600)
+    pct push "${ID[$1]}" "$2" "$3" --perms 0600
 }
 
 in_dir() {  # $1 box name, $2 folder, then the command
@@ -213,6 +222,7 @@ internet_dns_off() {
 put_dns_back() {
     local n
     for n in "${INTERNET_ON[@]}"; do internet_dns_off "$n" || true; done
+    rm -rf "${WORK_DIR:?}"
 }
 trap put_dns_back EXIT
 # If anything stops the script without its own message, say where.
@@ -387,7 +397,10 @@ step_create() {
         pct start "$id"
         wait_for_box "$name"
         if [[ -n "$ROOT_PW" ]]; then
-            printf 'root:%s\n' "$ROOT_PW" | pct exec "$id" -- chpasswd
+            ( umask 077; printf 'root:%s\n' "$ROOT_PW" > "$WORK_DIR/pw" )
+            put_in_box "$name" "$WORK_DIR/pw" /root/.build-core-pw
+            rm -f "$WORK_DIR/pw"
+            in_ct "$name" bash -c 'chpasswd < /root/.build-core-pw; rc=$?; rm -f /root/.build-core-pw; exit $rc'
         fi
         ok "$name is up at ${IP[$name]}"
     done
@@ -436,24 +449,22 @@ step_push() {
         # tar on this host | tar inside the box. Each asset folder is replaced whole, so files
         # deleted in the repo go away in the box too. The settings files come from the repo:
         # edit them here, not in the box.
-        # The archive is made in a file first, not piped straight in: tar inside the box stops
-        # reading at the end-of-archive mark, and a pipe writer can die of SIGPIPE on the padding
-        # after it. That made the script stop here with no message, at random (2026-12-01).
-        local archive rc=0
-        archive="$(mktemp /tmp/build-core.XXXXXX.tar)"
+        # The archive goes in as a file (pct push), then is unpacked in the box.
+        local archive="$WORK_DIR/files.tar" rc=0
         tar -C "$REPO_DIR" -cf "$archive" --exclude=.git --exclude='*.local.*' --exclude=__pycache__ \
-                LICENSE LICENSE-CODE README.md "${folders[@]}" || { rm -f "$archive"; die "could not pack the files for $name"; }
-        pct exec "${ID[$name]}" -- bash -c "$BOX_ENV"'
+                LICENSE LICENSE-CODE README.md "${folders[@]}" || die "could not pack the files for $name"
+        put_in_box "$name" "$archive" /root/.build-core-files.tar || die "could not send the files to $name (${ID[$name]})"
+        rm -f "$archive"
+        in_ct "$name" bash -c '
                 set -e; dest="$1"; shift
                 mkdir -p "${dest:?}"
                 for f in "$@"; do
                     [[ "$f" =~ ^[a-z0-9/-]+$ && "$f" != *..* ]] || { echo "bad folder name: $f" >&2; exit 3; }
                     rm -rf "${dest:?}/${f:?}"
                 done
-                tar -C "$dest" -xf -
-                cat > /dev/null' _ "$DEST_DIR" "${folders[@]}" < "$archive" || rc=$?
-        rm -f "$archive"
-        (( rc == 0 )) || die "copying the files into $name (${ID[$name]}) failed (exit code $rc)."
+                tar -C "$dest" -xf /root/.build-core-files.tar
+                rm -f /root/.build-core-files.tar' _ "$DEST_DIR" "${folders[@]}" || rc=$?
+        (( rc == 0 )) || die "unpacking the files in $name (${ID[$name]}) failed (exit code $rc)."
         ok "$name: ${folders[*]}"
     done
 }
@@ -599,13 +610,17 @@ add_locked_key() {   # $1 box name, $2 the one command, $3 the public key
     local line="from=\"${IP[control]}\",restrict,command=\"/usr/local/sbin/$cmd\" $pub"
     # Old greyctl lines for this command are taken out first, so a rebuilt control box does not
     # leave its old key behind.
-    printf '%s\n' "$line" | pct exec "${ID[$name]}" -- bash -c '
+    printf '%s\n' "$line" > "$WORK_DIR/keyline"
+    put_in_box "$name" "$WORK_DIR/keyline" /root/.build-core-keyline
+    rm -f "$WORK_DIR/keyline"
+    in_ct "$name" bash -c '
         set -e
         install -d -m 700 /root/.ssh
         f=/root/.ssh/authorized_keys
         touch "$f"
         awk -v c="command=\"/usr/local/sbin/$1\"" "index(\$0, c) && / greyctl@/ { next } { print }" "$f" > "$f.new"
-        cat >> "$f.new"
+        cat /root/.build-core-keyline >> "$f.new"
+        rm -f /root/.build-core-keyline
         chmod 600 "$f.new"
         mv "$f.new" "$f"' _ "$cmd"
     ok "$name: greyctl may run $cmd"
@@ -651,15 +666,13 @@ step_tls() {
     if ! in_ct ca test -s "$dir/$CONTROL_CERT_NAME.key"; then
         logged ca in_dir ca "$(asset_dir ca)" bash install.sh --issue "$CONTROL_CERT_NAME" --san "${IP[control]}" --go
     fi
-    # Straight from one box to the other through a pipe: the key is never written on this host.
+    # ca -> this host (a root-only folder, deleted right after) -> control.
     local ext
     for ext in crt key; do
-        pct exec "${ID[ca]}" -- cat "$dir/$CONTROL_CERT_NAME.$ext" < /dev/null \
-            | pct exec "${ID[control]}" -- bash -c '
-                set -e; umask 077
-                cat > "$1.tmp"
-                chown root:greyctl "$1.tmp"; chmod 640 "$1.tmp"
-                mv "$1.tmp" "$1"' _ "/etc/greyctl/tls/server.$ext"
+        pct pull "${ID[ca]}" "$dir/$CONTROL_CERT_NAME.$ext" "$WORK_DIR/server.$ext"
+        put_in_box control "$WORK_DIR/server.$ext" "/etc/greyctl/tls/server.$ext.tmp"
+        rm -f "$WORK_DIR/server.$ext"
+        in_ct control bash -c 'chown root:greyctl "$1.tmp" && chmod 640 "$1.tmp" && mv "$1.tmp" "$1"' _ "/etc/greyctl/tls/server.$ext"
     done
     in_ct ca rm -rf "$dir"
     in_ct control systemctl restart greyctl-api
