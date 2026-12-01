@@ -254,7 +254,10 @@ EOF
   else
     log "Kept existing delegations in $DELEG"
   fi
-  chown root:bind /etc/bind/zones/*; chmod 644 /etc/bind/zones/*
+  # Files only. /etc/bind/zones/registrar is a folder (the registrar's TLD zones): a 644 folder
+  # can't be opened by BIND, so every registrar TLD would stop answering after a re-run.
+  find /etc/bind/zones -maxdepth 1 -type f -exec chown root:bind {} + -exec chmod 644 {} +
+  [[ -d /etc/bind/zones/registrar ]] && chmod 755 /etc/bind/zones/registrar
 
   named-checkzone . /etc/bind/zones/db.root || die "Root zone failed validation."
 fi

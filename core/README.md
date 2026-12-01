@@ -103,7 +103,7 @@ One exception: control's `control.conf` gets the grey server addresses from `cor
 | Job | Command |
 |---|---|
 | Update after a change in the repo | `git -C /root/range pull`, then `bash build-core.sh --go --only whois` (the boxes that changed) |
-| Add a new box (for example syslog) | Remove the `#` from its line in `core.conf` (pick a free ID), then `bash build-core.sh --go --only syslog,control` |
+| Add a new box | Add its line in `core.conf` (a free ID), then `bash build-core.sh --go --only NAME,control` |
 | Check everything | `bash build-core.sh --check` |
 | Save the clean core again after adding a box | `bash build-core.sh --go --from zero --replace-zero` |
 | See the steps | `bash build-core.sh --steps` |
