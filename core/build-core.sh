@@ -613,6 +613,9 @@ add_locked_key() {   # $1 box name, $2 the one command, $3 the public key
     printf '%s\n' "$line" > "$WORK_DIR/keyline"
     put_in_box "$name" "$WORK_DIR/keyline" /root/.build-core-keyline
     rm -f "$WORK_DIR/keyline"
+    # On pve5, pct exec on geoip ended with exit code 129 (a hangup) AFTER the key was written
+    # (2026-12-01; cause not found). So the result is checked in the box, not the exit code.
+    local rc=0
     in_ct "$name" bash -c '
         set -e
         install -d -m 700 /root/.ssh
@@ -622,8 +625,17 @@ add_locked_key() {   # $1 box name, $2 the one command, $3 the public key
         cat /root/.build-core-keyline >> "$f.new"
         rm -f /root/.build-core-keyline
         chmod 600 "$f.new"
-        mv "$f.new" "$f"' _ "$cmd"
-    ok "$name: greyctl may run $cmd"
+        mv "$f.new" "$f"' _ "$cmd" || rc=$?
+    local tries
+    for tries in 1 2 3; do
+        if in_ct "$name" grep -qxF "$line" /root/.ssh/authorized_keys; then
+            (( rc == 0 )) || info "$name: pct exec ended with exit code $rc, but the key line is in place"
+            ok "$name: greyctl may run $cmd"
+            return 0
+        fi
+        sleep 1
+    done
+    die "$name: greyctl's key line is not in /root/.ssh/authorized_keys (pct exec exit code $rc)"
 }
 
 step_keys() {
@@ -747,6 +759,19 @@ if (( CHECK_ONLY )); then
     CURRENT_STEP=check
     step_check
     exit 0
+fi
+
+# The Proxmox web page's Shell can drop its connection during a long run. The script then gets a
+# hangup signal (exit code 129) and stops half way. tmux keeps the run going if the page closes.
+if (( GO )) && [[ -z "${TMUX:-}" && -z "${STY:-}" ]]; then
+    echo
+    echo "   You are not inside tmux. If this shell's connection drops (the Proxmox web Shell does that),"
+    echo "   the build stops half way with exit code 129. Safer:"
+    echo "       apt-get install -y tmux     (once)"
+    echo "       tmux new -s core            then run this command again inside it"
+    echo "       (if the page closes: open Shell again and run  tmux attach -t core)"
+    read -rp "   Carry on without tmux anyway? [y/N] " answer
+    [[ "$answer" == [yY]* ]] || die "Stopped before changing anything. Start tmux, then run this again."
 fi
 
 if [[ -n "$FROM" ]]; then
