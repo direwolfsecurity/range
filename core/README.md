@@ -14,7 +14,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | Step | What happens |
 |---|---|
 | `preflight` | Checks every container ID and address in `core.conf`. Stops before changing anything if an ID or an address is already used by something else. |
-| `create` | On the Proxmox host first: loads the firewall modules ufw inside a container should need (listed in `/etc/modules-load.d/lxc-ufw.conf` so they load at every boot). Not a confirmed fix: ufw in control still failed on the range, so control runs without ufw for now (`CONTROL_FIREWALL` in `core.conf`). Then makes each missing container (Ubuntu 24.04, unprivileged, start at boot) with its address and VLAN, and the range resolver as its DNS. |
+| `create` | On the Proxmox host first: loads the firewall modules ufw inside a container should need (listed in `/etc/modules-load.d/lxc-ufw.conf` so they load at every boot). Not a confirmed fix: ufw in control still failed on the range, so control runs without ufw (`CONTROL_FIREWALL="auto"` in `core.conf`). No core container turns ufw on. Then makes each missing container (Ubuntu 24.04, unprivileged, start at boot) with its address and VLAN, and the range resolver as its DNS. |
 | `push` | Copies each box's folders from the repo on the Proxmox host into the box (`/opt/direwolf/range`). No `git clone` in the boxes. |
 | `roots` | root-a, then root-b: `setup-root-dns.sh`, then the registrar. |
 | `resolver` | The range resolver (Unbound, our root hints, answers the range networks). |
