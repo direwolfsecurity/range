@@ -215,6 +215,9 @@ put_dns_back() {
     for n in "${INTERNET_ON[@]}"; do internet_dns_off "$n" || true; done
 }
 trap put_dns_back EXIT
+# If anything stops the script without its own message, say where.
+set -o errtrace
+trap 'printf "\n   \e[31mSTOPPED\e[0m at build-core.sh line %s: %s (exit code %s)\n" "$LINENO" "$BASH_COMMAND" "$?" >&2' ERR
 
 # ---------------------------------------------------------------------------
 # Proxmox helpers
@@ -433,16 +436,24 @@ step_push() {
         # tar on this host | tar inside the box. Each asset folder is replaced whole, so files
         # deleted in the repo go away in the box too. The settings files come from the repo:
         # edit them here, not in the box.
-        tar -C "$REPO_DIR" -cf - --exclude=.git --exclude='*.local.*' --exclude=__pycache__ \
-                LICENSE LICENSE-CODE README.md "${folders[@]}" \
-            | pct exec "${ID[$name]}" -- bash -c "$BOX_ENV"'
+        # The archive is made in a file first, not piped straight in: tar inside the box stops
+        # reading at the end-of-archive mark, and a pipe writer can die of SIGPIPE on the padding
+        # after it. That made the script stop here with no message, at random (2026-12-01).
+        local archive rc=0
+        archive="$(mktemp /tmp/build-core.XXXXXX.tar)"
+        tar -C "$REPO_DIR" -cf "$archive" --exclude=.git --exclude='*.local.*' --exclude=__pycache__ \
+                LICENSE LICENSE-CODE README.md "${folders[@]}" || { rm -f "$archive"; die "could not pack the files for $name"; }
+        pct exec "${ID[$name]}" -- bash -c "$BOX_ENV"'
                 set -e; dest="$1"; shift
                 mkdir -p "${dest:?}"
                 for f in "$@"; do
-                    [[ "$f" =~ ^[a-z0-9/-]+$ && "$f" != *..* ]] || exit 3
+                    [[ "$f" =~ ^[a-z0-9/-]+$ && "$f" != *..* ]] || { echo "bad folder name: $f" >&2; exit 3; }
                     rm -rf "${dest:?}/${f:?}"
                 done
-                tar -C "$dest" -xf -' _ "$DEST_DIR" "${folders[@]}"
+                tar -C "$dest" -xf -
+                cat > /dev/null' _ "$DEST_DIR" "${folders[@]}" < "$archive" || rc=$?
+        rm -f "$archive"
+        (( rc == 0 )) || die "copying the files into $name (${ID[$name]}) failed (exit code $rc)."
         ok "$name: ${folders[*]}"
     done
 }
