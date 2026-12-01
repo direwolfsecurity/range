@@ -38,6 +38,14 @@ The range gear only speaks old SSH crypto (`diffie-hellman-group1-sha1`, `ssh-rs
 those as a last choice, so newer gear still gets modern crypto. This was tested against a fake device that speaks
 only the old crypto.
 
+Plain `ssh` on Ubuntu 24.04 refuses that crypto ("no matching key exchange method found"). That is the `ssh` command,
+not Oxidized: Oxidized has its own SSH library. To try a device by hand, add the old crypto for that one command:
+
+```bash
+ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa \
+    -o PubkeyAcceptedAlgorithms=+ssh-rsa -o Ciphers=+aes128-cbc dwadmin@172.16.12.254
+```
+
 **Firepowers:** list them in `devices.local.csv`. Use model `firelinuxos` if they run FTD, or `asa` if they run ASA
 code. If they have their own login, put them in their own group (4th column, for example `firepower`) and give
 that group its own login (step 5).
@@ -200,6 +208,7 @@ Re-runs are safe. Your logins, tokens, local devices and saved configs stay. Fil
 | `install.sh` | Install, update, logins, tokens, check. Test mode unless given `--go`. |
 | `oxidized-api.py` | The token API for ForgeRange. Python standard library only. Installed as `/usr/local/sbin/oxidized-api`. |
 | `tools/make-config.rb` | Writes Oxidized's config. install.sh runs it. |
+| `tools/ssh-test.rb` | `install.sh --test NAME`: one device, the real reason it fails. |
 | `docs/api.md` | The API, for ForgeRange |
 | `tests/test_oxidized_api.py` | `python3 -m unittest discover -s tests` |
 
@@ -218,7 +227,7 @@ through the API, the scopes were enforced, and "back up now" worked. Nine unit t
 | `--check` says | Fix |
 |---|---|
 | `core ... does not answer` | `ip route get 172.16.12.254` must say `dev ens19`. If it does, check that `MGMT-ONLY` on the device permits `172.16.12.0/24`. |
-| status `no_connection` (but the device answers) | Wrong username or password (`--login` again), or the device's SSH key is too small: on the device, `crypto key generate rsa modulus 2048`. |
+| status `no_connection` (but the device answers) | Run `sudo bash install.sh --test core` (any device name). It logs in the way Oxidized does and prints the real reason and the last steps of the SSH conversation. Usually a wrong login (`--login` again) or an SSH key on the device that is too small (on the device: `crypto key generate rsa modulus 2048`). |
 | status `fail` | Logged in, but a command failed. Usually the enable secret: `--login` again. Details: `journalctl -u oxidized`. |
 | `no device login yet` | `sudo bash install.sh --login` |
 | `/v1/info gave 502` | The API is not running: `journalctl -u direwolf-oxidized-api` |
