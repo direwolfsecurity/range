@@ -11,6 +11,7 @@
 #   sudo bash install.sh --web-user tim      a login for the web page (password shown once)
 #   sudo bash install.sh --token forgerange config    an API token (shown once; scopes: read, config, control)
 #   sudo bash install.sh --check             services, logins, can it reach each device, backups, API
+#   sudo bash install.sh --test core         log in to one device the way Oxidized does; prints the real error
 #
 # Safe to run again. Files it replaces are first copied to /var/backups/direwolf-oxidized/.
 # Passwords never go in this folder or in git. They are asked for here and kept only on the server.
@@ -44,6 +45,7 @@ LOGIN_GROUP=""
 WEB_USER=""
 TOKEN_NAME=""
 TOKEN_SCOPE=""
+TEST_DEVICE=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -52,8 +54,9 @@ while [[ $# -gt 0 ]]; do
         --login)    LOGIN=1
                     if [[ -n "${2:-}" && "${2:0:2}" != "--" ]]; then LOGIN_GROUP="$2"; shift; fi ;;
         --web-user) WEB_USER="${2:-}"; shift ;;
+        --test)     TEST_DEVICE="${2:-}"; shift ;;
         --token)    TOKEN_NAME="${2:-}"; TOKEN_SCOPE="${3:-}"; shift 2 || true ;;
-        -h|--help)  sed -n '2,19p' "$0"; exit 0 ;;
+        -h|--help)  sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
     esac
     shift
@@ -173,6 +176,15 @@ if [[ -n "$TOKEN_NAME" ]]; then
     exit $?
 fi
 
+# ---- --test: one device, the real reason it fails ----
+if [[ -n "$TEST_DEVICE" ]]; then
+    need_root
+    installed || die "Run  sudo bash install.sh --go  first."
+    say "SSH test: $TEST_DEVICE (the same library and settings Oxidized uses)"
+    OX_HOME="$OX_HOME" /usr/bin/ruby "$APP/ssh-test.rb" "$TEST_DEVICE"
+    exit $?
+fi
+
 # ---- --check ----
 check() {
     local fails=0 name ip port
@@ -211,7 +223,10 @@ check() {
 
     say "Backups"
     if [[ -x /usr/local/sbin/oxidized-api ]]; then
-        /usr/local/sbin/oxidized-api status || fails=$((fails + 1))
+        if ! /usr/local/sbin/oxidized-api status; then
+            fails=$((fails + 1))
+            echo "   To see why one fails:  sudo bash install.sh --test <device name>"
+        fi
     else
         echo "   FAIL  oxidized-api is not installed. Run --go."; fails=$((fails + 1))
     fi
@@ -301,6 +316,7 @@ trap 'rm -rf "$tmpd"' EXIT
 
 say "4. Programs and settings"
 put "$HERE/tools/make-config.rb" "$APP/make-config.rb" 644
+put "$HERE/tools/ssh-test.rb" "$APP/ssh-test.rb" 644
 put "$HERE/oxidized-api.py" /usr/local/sbin/oxidized-api 755
 cat > "$tmpd/api.conf" <<EOF
 # Made by the Dire Wolf oxidized install.sh. Edit oxidized.conf and re-run instead.
