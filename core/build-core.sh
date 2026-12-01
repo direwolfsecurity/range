@@ -709,7 +709,7 @@ step_zero() {
     if out="$(in_ct control /usr/local/bin/greyctl "${args[@]}" 2>&1)"; then
         ok "saved: $out"
     elif [[ "$out" == *"already exists"* || "$out" == *"only be replaced"* ]]; then
-        ok "zero already exists (kept). To save the core as it is now: --from zero --replace-zero"
+        ok "zero already exists (kept). To save the core as it is now: --go --from check --replace-zero"
     else
         warn "greyctl could not save zero: $out"
     fi
