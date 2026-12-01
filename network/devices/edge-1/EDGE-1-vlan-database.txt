@@ -3,12 +3,20 @@
 !
 vlan database
 vlan 310 name TRANSIT-1
-vlan 201 name SEAT-201
-vlan 202 name SEAT-202
-vlan 203 name SEAT-203
-vlan 204 name SEAT-204
-vlan 205 name SEAT-205
-vlan 206 name SEAT-206
-vlan 207 name SEAT-207
+vlan 101 name SEAT-1-01
+vlan 102 name SEAT-1-02
+vlan 103 name SEAT-1-03
+vlan 104 name SEAT-1-04
+vlan 105 name SEAT-1-05
+vlan 106 name SEAT-1-06
+vlan 107 name SEAT-1-07
+vlan 108 name SEAT-1-08
+vlan 109 name SEAT-1-09
+vlan 110 name SEAT-1-10
+vlan 111 name SEAT-1-11
+vlan 112 name SEAT-1-12
+vlan 113 name SEAT-1-13
+vlan 114 name SEAT-1-14
+vlan 115 name SEAT-1-15
 apply
 exit

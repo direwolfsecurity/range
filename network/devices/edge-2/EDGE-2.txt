@@ -23,13 +23,13 @@ ip ssh version 2
 ip ssh time-out 60
 ip ssh authentication-retries 3
 !
-! ---- Built-in routed ports: not used by the range, kept shut ----
+! ---- Built-in routed ports: spare, kept for router labs ----
 interface FastEthernet0/0
- description spare routed port
+ description spare - router labs
  no ip address
  shutdown
 interface FastEthernet0/1
- description spare routed port
+ description spare - router labs
  no ip address
  shutdown
 !
@@ -39,56 +39,85 @@ interface FastEthernet1/0
  switchport mode access
  switchport access vlan 320
 !
-! ---- Switch module: one port per seat firewall (outside interface) ----
+! ---- Switch module: one port per seat firewall (outside interface, Eth1/1) ----
+! Seat 2-NN uses VLAN 2NN and network 192.168.2NN.0/24.
 interface FastEthernet1/1
- description SEAT-101 firewall outside
+ description SEAT 2-01 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 101
+ switchport access vlan 201
  spanning-tree portfast
 interface FastEthernet1/2
- description SEAT-102 firewall outside
+ description SEAT 2-02 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 102
+ switchport access vlan 202
  spanning-tree portfast
 interface FastEthernet1/3
- description SEAT-103 firewall outside
+ description SEAT 2-03 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 103
+ switchport access vlan 203
  spanning-tree portfast
 interface FastEthernet1/4
- description SEAT-104 firewall outside
+ description SEAT 2-04 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 104
+ switchport access vlan 204
  spanning-tree portfast
 interface FastEthernet1/5
- description SEAT-105 firewall outside
+ description SEAT 2-05 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 105
+ switchport access vlan 205
  spanning-tree portfast
 interface FastEthernet1/6
- description SEAT-106 firewall outside
+ description SEAT 2-06 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 106
+ switchport access vlan 206
  spanning-tree portfast
 interface FastEthernet1/7
- description SEAT-107 firewall outside
+ description SEAT 2-07 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 107
+ switchport access vlan 207
  spanning-tree portfast
 interface FastEthernet1/8
- description SEAT-108 firewall outside
+ description SEAT 2-08 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 108
+ switchport access vlan 208
  spanning-tree portfast
 interface FastEthernet1/9
- description SEAT-109 firewall outside
+ description SEAT 2-09 Firepower Eth1/1 (active)
  switchport mode access
- switchport access vlan 109
+ switchport access vlan 209
  spanning-tree portfast
-!
-! ---- Unused ports ----
-interface range FastEthernet1/10 - 15
- description unused
+interface FastEthernet1/10
+ description SEAT 2-10 Firepower Eth1/1 (active)
+ switchport mode access
+ switchport access vlan 210
+ spanning-tree portfast
+interface FastEthernet1/11
+ description SEAT 2-11 Firepower Eth1/1 (active)
+ switchport mode access
+ switchport access vlan 211
+ spanning-tree portfast
+interface FastEthernet1/12
+ description SEAT 2-12 Firepower Eth1/1 (active)
+ switchport mode access
+ switchport access vlan 212
+ spanning-tree portfast
+interface FastEthernet1/13
+ description SEAT 2-13 Firepower Eth1/1 (spare, no seat)
+ switchport mode access
+ switchport access vlan 213
+ spanning-tree portfast
+ shutdown
+interface FastEthernet1/14
+ description SEAT 2-14 Firepower Eth1/1 (spare, no seat)
+ switchport mode access
+ switchport access vlan 214
+ spanning-tree portfast
+ shutdown
+interface FastEthernet1/15
+ description SEAT 2-15 Firepower Eth1/1 (spare, no seat)
+ switchport mode access
+ switchport access vlan 215
+ spanning-tree portfast
  shutdown
 !
 ! ---- Gateways ----
@@ -99,41 +128,65 @@ interface Vlan320
  description TRANSIT-2 to CORE
  ip address 192.168.32.1 255.255.255.0
  no ip redirects
-interface Vlan101
- description SEAT-101 outside
- ip address 192.168.101.254 255.255.255.0
+interface Vlan201
+ description SEAT 2-01 outside
+ ip address 192.168.201.254 255.255.255.0
  no ip redirects
-interface Vlan102
- description SEAT-102 outside
- ip address 192.168.102.254 255.255.255.0
+interface Vlan202
+ description SEAT 2-02 outside
+ ip address 192.168.202.254 255.255.255.0
  no ip redirects
-interface Vlan103
- description SEAT-103 outside
- ip address 192.168.103.254 255.255.255.0
+interface Vlan203
+ description SEAT 2-03 outside
+ ip address 192.168.203.254 255.255.255.0
  no ip redirects
-interface Vlan104
- description SEAT-104 outside
- ip address 192.168.104.254 255.255.255.0
+interface Vlan204
+ description SEAT 2-04 outside
+ ip address 192.168.204.254 255.255.255.0
  no ip redirects
-interface Vlan105
- description SEAT-105 outside
- ip address 192.168.105.254 255.255.255.0
+interface Vlan205
+ description SEAT 2-05 outside
+ ip address 192.168.205.254 255.255.255.0
  no ip redirects
-interface Vlan106
- description SEAT-106 outside
- ip address 192.168.106.254 255.255.255.0
+interface Vlan206
+ description SEAT 2-06 outside
+ ip address 192.168.206.254 255.255.255.0
  no ip redirects
-interface Vlan107
- description SEAT-107 outside
- ip address 192.168.107.254 255.255.255.0
+interface Vlan207
+ description SEAT 2-07 outside
+ ip address 192.168.207.254 255.255.255.0
  no ip redirects
-interface Vlan108
- description SEAT-108 outside
- ip address 192.168.108.254 255.255.255.0
+interface Vlan208
+ description SEAT 2-08 outside
+ ip address 192.168.208.254 255.255.255.0
  no ip redirects
-interface Vlan109
- description SEAT-109 outside
- ip address 192.168.109.254 255.255.255.0
+interface Vlan209
+ description SEAT 2-09 outside
+ ip address 192.168.209.254 255.255.255.0
+ no ip redirects
+interface Vlan210
+ description SEAT 2-10 outside
+ ip address 192.168.210.254 255.255.255.0
+ no ip redirects
+interface Vlan211
+ description SEAT 2-11 outside
+ ip address 192.168.211.254 255.255.255.0
+ no ip redirects
+interface Vlan212
+ description SEAT 2-12 outside
+ ip address 192.168.212.254 255.255.255.0
+ no ip redirects
+interface Vlan213
+ description SEAT 2-13 outside
+ ip address 192.168.213.254 255.255.255.0
+ no ip redirects
+interface Vlan214
+ description SEAT 2-14 outside
+ ip address 192.168.214.254 255.255.255.0
+ no ip redirects
+interface Vlan215
+ description SEAT 2-15 outside
+ ip address 192.168.215.254 255.255.255.0
  no ip redirects
 !
 ! ---- Routing: tell the core about the seat networks; default route to the core ----
@@ -142,7 +195,7 @@ router ospf 1
  log-adjacency-changes
  passive-interface default
  no passive-interface Vlan320
- network 0.0.0.0 255.255.255.255 area 0
+ network 192.168.0.0 0.0.255.255 area 0
 !
 ip route 0.0.0.0 0.0.0.0 192.168.32.254 name CORE
 !
@@ -151,6 +204,7 @@ ip access-list standard MGMT-ONLY
  remark who may SSH to this device
  permit host <INSTRUCTOR_IP>
  permit 172.16.12.0 0.0.0.255
+ permit 172.16.11.0 0.0.0.255
  deny   any log
 !
 ! ---- Logs and time ----

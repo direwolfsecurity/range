@@ -42,9 +42,9 @@ Values with a comma in them need double quotes, as in any CSV file. Places are r
 | 172.16.13.0/24 REDCELL, 10.250.250.0/24 red VPN | Nightjar Hosting B.V., Tunnelfox VPN AG | Amsterdam, Zurich |
 | 192.168.31-33.0/24 transit and uplink | Granite Backbone Networks | Chicago |
 | 192.168.34.0/24 CITY | Cyber City Municipal Network | a placeholder point in the middle of the USA |
-| 192.168.200.0/24, 192.168.210.0/24 targets | Larkspur Medical Group, Harborline Logistics | Denver, Seattle |
-| 192.168.101-109.0/24 seats on EDGE-2 | Bluestem Broadband (a US ISP) | nine US cities, Boston to Honolulu |
-| 192.168.201-207.0/24 seats on EDGE-1 | Meridian Global Telecom (a world ISP) | Mexico City, Sao Paulo, Madrid, Kyiv, Nairobi, Tokyo, Sydney |
+| 192.168.200.0/24, 192.168.220.0/24 targets | Larkspur Medical Group, Harborline Logistics | Denver, Seattle |
+| 192.168.101-115.0/24 seat row 1 on EDGE-1 | Bluestem Broadband (a US ISP) | fifteen US cities, Boston to Philadelphia |
+| 192.168.201-215.0/24 seat row 2 on EDGE-2 | Meridian Global Telecom (a world ISP) | fifteen world cities, Mexico City to Manchester |
 
 So each seat looks like it is in a different city, which gives the web design class something to show, and red team
 traffic arrives from "a hosting company in Amsterdam", the way real attacks often do.

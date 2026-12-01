@@ -108,22 +108,22 @@ interface FastEthernet1/0/48
  switchport mode access
  switchport access vlan 320
 !
-! ---- Trunk to the grey/white Proxmox host ----
-interface GigabitEthernet1/0/1
- description trunk to the grey/white Proxmox host
+! ---- Trunk to the grey/white Proxmox host (pve5, 2nd NIC) ----
+interface FastEthernet1/0/45
+ description pve5 NIC2 trunk
  switchport trunk encapsulation dot1q
  switchport trunk native vlan 999
  switchport trunk allowed vlan 110,120,130,340,410,420
  switchport mode trunk
  spanning-tree portfast trunk
-interface GigabitEthernet1/0/2
- description reserved: 2nd link to the Proxmox host
+interface range GigabitEthernet1/0/1 - 2
+ description reserved: faster link to the Proxmox host
  switchport mode access
  switchport access vlan 999
  shutdown
 !
 ! ---- Unused ports: parked and shut ----
-interface range FastEthernet1/0/29 , FastEthernet1/0/31 - 35 , FastEthernet1/0/41 - 46
+interface range FastEthernet1/0/29 , FastEthernet1/0/31 - 35 , FastEthernet1/0/41 - 44 , FastEthernet1/0/46
  description unused
  switchport mode access
  switchport access vlan 999
@@ -173,7 +173,7 @@ interface Vlan410
  no ip redirects
 interface Vlan420
  description TARGETS-B
- ip address 192.168.210.254 255.255.255.0
+ ip address 192.168.220.254 255.255.255.0
  no ip redirects
 !
 ! ---- Routing: OSPF to the edges, default route out the uplink ----
@@ -197,6 +197,7 @@ ip access-list standard MGMT-ONLY
  remark who may SSH to this device
  permit host <INSTRUCTOR_IP>
  permit 172.16.12.0 0.0.0.255
+ permit 172.16.11.0 0.0.0.255
  deny   any log
 !
 ! ---- RED TEAM mode filters (not applied here; see ../../README.md, modes) ----
