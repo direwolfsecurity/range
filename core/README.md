@@ -105,7 +105,7 @@ One exception: control's `control.conf` gets the grey server addresses from `cor
 | Update after a change in the repo | `git -C /root/range pull`, then `bash build-core.sh --go --only whois` (the boxes that changed) |
 | Add a new box | Add its line in `core.conf` (a free ID), then `bash build-core.sh --go --only NAME,control` |
 | Check everything | `bash build-core.sh --check` |
-| Save the clean core again after adding a box | `bash build-core.sh --go --from zero --replace-zero` |
+| Save the clean core again after adding a box | `bash build-core.sh --go --from check --replace-zero` (checks first; saves only if all green) |
 | See the steps | `bash build-core.sh --steps` |
 
 Add `control` to `--only` whenever greyctl should learn about a new grey server.
