@@ -749,6 +749,19 @@ if (( CHECK_ONLY )); then
     exit 0
 fi
 
+# The Proxmox web page's Shell can drop its connection during a long run. The script then gets a
+# hangup signal (exit code 129) and stops half way. tmux keeps the run going if the page closes.
+if (( GO )) && [[ -z "${TMUX:-}" && -z "${STY:-}" ]]; then
+    echo
+    echo "   You are not inside tmux. If this shell's connection drops (the Proxmox web Shell does that),"
+    echo "   the build stops half way with exit code 129. Safer:"
+    echo "       apt-get install -y tmux     (once)"
+    echo "       tmux new -s core            then run this command again inside it"
+    echo "       (if the page closes: open Shell again and run  tmux attach -t core)"
+    read -rp "   Carry on without tmux anyway? [y/N] " answer
+    [[ "$answer" == [yY]* ]] || die "Stopped before changing anything. Start tmux, then run this again."
+fi
+
 if [[ -n "$FROM" ]]; then
     [[ " ${STEPS[*]} " == *" $FROM "* ]] || die "--from: no step '$FROM'. Steps: ${STEPS[*]}"
 fi

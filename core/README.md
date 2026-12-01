@@ -75,6 +75,17 @@ bash build-core.sh            # test mode: shows every box and every step, chang
 bash build-core.sh --go       # does it
 ```
 
+Run `--go` inside tmux. The Proxmox web page's Shell can drop its connection during a long run, and the script
+then stops half way with exit code 129 (a hangup). In tmux the run carries on even if the page closes:
+
+```bash
+apt-get install -y tmux       # once
+tmux new -s core              # then run build-core.sh inside it
+tmux attach -t core           # after reopening the Shell, to see the run again
+```
+
+The script warns and asks before a `--go` run outside tmux (or screen).
+
 Read the test mode table first. For each box it says `new container` or `exists: reuse it`.
 At the start of `--go` it asks once for a root password for the new containers (for the Proxmox console).
 
