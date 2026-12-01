@@ -40,6 +40,18 @@ function set_setting(string $k, string $v): void {
     db()->prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')->execute([$k, $v]);
 }
 
+// Length and cut of UTF-8 text, in letters not bytes. Works without the php-mbstring package
+// (Ubuntu does not install it with php-cli), so the registrar needs nothing extra.
+function text_len(string $s): int {
+    if (function_exists('mb_strlen')) return mb_strlen($s);
+    $n = preg_match_all('/./us', $s);
+    return $n === false ? strlen($s) : $n;
+}
+function text_cut(string $s, int $max): string {
+    if (function_exists('mb_substr')) return mb_substr($s, 0, $max);
+    return preg_match('/^.{0,' . $max . '}/us', $s, $m) ? $m[0] : substr($s, 0, $max);
+}
+
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 
 // ---------- validation ----------
@@ -100,7 +112,7 @@ function validate_contact(array $in): array {
     $e = [];
     $c = ['registrant' => trim($in['registrant'] ?? ''), 'email' => trim($in['email'] ?? ''), 'org' => trim($in['org'] ?? '')];
     if ($c['registrant'] === '') $e[] = 'Registrant name is required.';
-    foreach ($c as $k => $v) if (mb_strlen($v) > 100) $e[] = ucfirst($k) . ' is too long.';
+    foreach ($c as $k => $v) if (text_len($v) > 100) $e[] = ucfirst($k) . ' is too long.';
     return [$c, $e];
 }
 

@@ -54,28 +54,38 @@ put() {
 # shellcheck source=control.conf
 source "$HERE/control.conf"
 
+# FIREWALL=auto: ufw in a VM, none in a container (see control.conf).
+IN_CONTAINER=""
+virt="$(systemd-detect-virt --container 2>/dev/null || true)"
+[[ -n "$virt" && "$virt" != "none" ]] && IN_CONTAINER="$virt"
+case "${FIREWALL:-auto}" in
+    yes|no) ;;
+    auto) if [[ -n "$IN_CONTAINER" ]]; then FIREWALL="no"; FIREWALL_WHY="auto, and this is a container ($IN_CONTAINER)"; else FIREWALL="yes"; fi ;;
+    *) die "FIREWALL in control.conf must be auto, yes or no (it is '$FIREWALL')." ;;
+esac
+
 # ---- --keys: what to add on each grey server ----
 if (( KEYS )); then
     pub="$STATE_DIR/.ssh/id_ed25519.pub"
     [[ -f "$pub" ]] || die "No key yet. Run: sudo bash install.sh --go"
     key="$(cat "$pub")"
-    say "On root-a (the registrar), once:  cd .../assets/grey/root-dns/registrar && sudo bash install-remote.sh"
-    say "Then add ONE line to /root/.ssh/authorized_keys on each grey server:"
+    say "On root-a (the registrar), once:  cd .../assets/grey/root-dns/registrar && bash install-remote.sh   (as root)"
+    say "Then, ON EACH GREY SERVER, logged in as root (no sudo needed), paste its ONE line:"
+    echo "   (it makes /root/.ssh if it is missing, adds the key, and shows the last line to check)"
+    keyline() {   # $1 name, $2 address, $3 the one command that key may run
+        echo
+        echo "$1 ($2):"
+        echo "  install -d -m 700 /root/.ssh && echo 'from=\"$CONTROL_IP\",restrict,command=\"/usr/local/sbin/$3\" $key' >> /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys && tail -1 /root/.ssh/authorized_keys"
+    }
+    keyline "root-a" "172.16.11.11" registrar-remote
+    keyline "geoip.lab" "172.16.11.50" geoip-apply
+    keyline "whois.lab" "172.16.11.43" whois-apply
+    keyline "reverse DNS, a.in-addr-servers.arpa" "172.16.11.13" dns-apply
+    keyline "mqtt.lab (once it is built)" "172.16.11.83" mqtt-apply
     echo
-    echo "root-a (172.16.11.11):"
-    echo "  echo 'from=\"$CONTROL_IP\",restrict,command=\"/usr/local/sbin/registrar-remote\" $key' | sudo tee -a /root/.ssh/authorized_keys"
-    echo
-    echo "geoip.lab (172.16.11.50):"
-    echo "  echo 'from=\"$CONTROL_IP\",restrict,command=\"/usr/local/sbin/geoip-apply\" $key' | sudo tee -a /root/.ssh/authorized_keys"
-    echo
-    echo "whois.lab (172.16.11.43):"
-    echo "  echo 'from=\"$CONTROL_IP\",restrict,command=\"/usr/local/sbin/whois-apply\" $key' | sudo tee -a /root/.ssh/authorized_keys"
-    echo
-    echo "reverse DNS, a.in-addr-servers.arpa (172.16.11.13):"
-    echo "  echo 'from=\"$CONTROL_IP\",restrict,command=\"/usr/local/sbin/dns-apply\" $key' | sudo tee -a /root/.ssh/authorized_keys"
-    echo
+    echo "Check with 'hostname' first: run each line on ITS server, not here and not on Kali."
     echo "The key can run only that one command, and only from $CONTROL_IP. Then set REGISTRAR, GEOIP,"
-    echo "WHOIS and DNS in control.conf, run --go again, and check with: greyctl status"
+    echo "WHOIS, DNS and MQTT in control.conf, run --go again, and check with: greyctl status"
     exit 0
 fi
 
@@ -88,6 +98,11 @@ check() {
     local code
     code="$(curl -sk --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 5 "$scheme://127.0.0.1:$API_PORT/v1/info" || true)"
     if [[ "$code" == "401" ]]; then echo "   ok    $scheme://$CONTROL_IP:$API_PORT/ answers (and wants a token)"; else echo "   FAIL  the API answered '$code', expected 401 without a token"; fails=$((fails + 1)); fi
+    if curl -sk --noproxy '*' --max-time 5 "$scheme://127.0.0.1:$API_PORT/v1/health" | grep -q '"ok": true'; then
+        echo "   ok    /v1/health answers"
+    else
+        echo "   FAIL  /v1/health did not answer"; fails=$((fails + 1))
+    fi
     [[ "$scheme" == "http" ]] && warn "No certificate yet: the API is plain HTTP (README step 4)."
     say "greyctl status"
     sudo -u greyctl GREYCTL_CONF="$ETC/control.conf" python3 "$OPT/greyctl.py" status || fails=$((fails + 1))
@@ -131,6 +146,8 @@ run install -d -m 750 -o root -g greyctl "$ETC" "$ETC/tls"
 say "4. Program and settings"
 put "$HERE/greyctl.py" "$OPT/greyctl.py" 755
 put "$HERE/greyctl-api.py" "$OPT/greyctl-api.py" 755
+put "$HERE/examples/teams.csv" "$OPT/examples/teams.csv" 644
+put "$HERE/examples/exercise.json" "$OPT/examples/exercise.json" 644
 put "$REGISTRY_SRC/registry.csv" "$OPT/registry/registry.csv" 644
 put "$REGISTRY_SRC/registry.py" "$OPT/registry/registry.py" 644
 put "$HERE/control.conf" "$ETC/control.conf" 640 root:greyctl
@@ -191,9 +208,28 @@ if [[ "$FIREWALL" == "yes" ]]; then
         run ufw allow from "$src" to any port "$API_PORT" proto tcp
     done
     run ufw default deny incoming
-    run ufw --force enable
+    if (( GO )); then
+        printf '   + ufw --force enable\n'
+        if ! ufw --force enable; then
+            # A failed enable can leave "deny incoming" on with no rule for replies, so even
+            # greyctl's own SSH to the grey servers times out. Turn it off rather than leave it half on.
+            ufw disable || true
+            warn "ufw could not start, so the firewall is OFF (greyctl still works)."
+            warn "In a Proxmox container this usually means the HOST has not loaded the netfilter modules."
+            warn "On pve5, list them in /etc/modules-load.d/ (for example: ip_tables iptable_filter ip6_tables"
+            warn "ip6table_filter nf_conntrack xt_conntrack xt_tcpudp xt_multiport xt_LOG xt_limit xt_recent),"
+            warn "load them (systemctl restart systemd-modules-load), then run --go again."
+            warn "Or set FIREWALL=\"no\" in control.conf: WHITECELL's WHITE-PROTECT list on the core still guards it."
+        fi
+    else
+        printf '   would run: ufw --force enable\n'
+    fi
 else
-    echo "   FIREWALL=no: skipped"
+    echo "   skipped (FIREWALL=no${FIREWALL_WHY:+: $FIREWALL_WHY})"
+    if [[ -n "$IN_CONTAINER" ]] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+        warn "ufw is still on from an earlier run. Turning it off, so it can't block greyctl after a host reboot."
+        run ufw disable
+    fi
 fi
 
 if (( GO )); then

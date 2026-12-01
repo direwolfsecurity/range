@@ -20,12 +20,17 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the script. Dire Wolf Security
 | whois.lab | 172.16.11.43 | name; whois on port 43; RDAP; `whois.arin.net` and friends point to it |
 | geoip.lab | 172.16.11.50 | name; `/whoami` knows where you are; the databases download; the geoipupdate endpoint answers |
 | maps.lab | 172.16.11.60 | name (a warning with the registrar line if `maps.lab` is not registered); `/health`; a world tile; a street-level PNG and a vector tile over the test point (Monaco) |
+| mqtt.lab | 172.16.11.83 | name (a warning with the registrar line if `mqtt.lab` is not registered); an MQTT connect with no login, which shows the mode: accepted = open (or secure with anonymous read), "not authorised" = secure |
 | oxidized (white cell) | 172.16.12.50 | the web page answers and asks for a login; the token API answers and asks for a token; with `OXIDIZED_TOKEN` set, every network device is backed up (and how long ago) |
+| greyctl (white cell) | 172.16.12.40 | the range control API answers `/v1/health` over HTTPS trusted by the range root (a warning while it is still plain HTTP, or when its hand-made certificate has under 14 days left); it asks for a token; with `GREYCTL_TOKEN` set, greyctl reaches every grey server it controls and the `zero` snapshot is saved |
+| syslog.lab (white cell) | 172.16.12.30 | name (a warning with the registrar line if `syslog.lab` is not registered); TCP 514 takes a test line, which shows up in `/var/log/range/all.log` as `core-check: test line from core-check` |
 
 Then a **live DNS walk**: it asks root-a directly and follows the referrals by hand (no resolver, no cache),
 once for a name (`whois.lab`) and once backwards for an address (`172.16.11.30` → `check.lab` via `arpa`).
 
-Not checked yet: the NTP/time server (add it when it is built) and MQTT.
+Not checked yet: the NTP/time server (add it when it is built).
+
+**White cell rows** (oxidized, greyctl, syslog.lab) only answer machines on WHITECELL (172.16.12.x): the core's WHITE-PROTECT list blocks everyone else. Run the board from Kali on WHITECELL. If a white row says "a router or firewall on the way blocks it", check which network this machine is on.
 
 ### What the words mean
 
@@ -67,6 +72,9 @@ Most of the time Kali should use `172.16.11.10`, so that `whois`, `dig` and the 
 **Backup status on the board:** make a look-only token on the backup server
 (`sudo bash install.sh --token kali read`, in `assets/white/oxidized`), then on Kali `export OXIDIZED_TOKEN=oxi_...`
 before running the board (or put that line in `~/.bashrc`). The token is never printed, and `--hide-ips` still works.
+
+**greyctl on the board:** the same idea. On the control server `greyctl token add kali read`, then on Kali
+`export GREYCTL_TOKEN=grey_...`. A `read` token can only look; it can't change the range.
 
 The exit code is 0 when everything that is built works, and 1 otherwise, so it can run from cron or a script.
 

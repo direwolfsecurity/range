@@ -189,6 +189,48 @@ To also send the log to the range syslog server (`syslog.lab`, in `../../white/s
 sudo bash install.sh --syslog syslog.lab --go      # --syslog none turns it off
 ```
 
+## 9. Let greyctl switch it (optional)
+
+The range control server (`../../white/control/`, greyctl) can switch the mode and clear the city's state from one place,
+by hand or from ForgeRange during an exercise. It reaches the broker over SSH with its own key, and that key can run
+only one program here: `mqtt-apply`. `install.sh --go` installs it.
+
+1. On the control server: `sudo bash install.sh --keys` prints the line for the broker. Paste it on the broker.
+   It looks like `from="172.16.12.40",restrict,command="/usr/local/sbin/mqtt-apply" ssh-ed25519 ...` in `/root/.ssh/authorized_keys`.
+2. On the control server, set `MQTT="ssh:root@172.16.11.83"` in `control.conf` and run its `install.sh --go`.
+3. `greyctl status` should show the broker as `ok`.
+
+What `mqtt-apply` allows, and nothing else:
+
+| Request | What it does |
+|---|---|
+| `status` | Prints `mode`, `anonymous_read`, `tls`, `service` and `users` (names only), one per line. |
+| `mode open` / `mode secure` | Switches the mode. Does nothing if it is already in that mode. |
+| `anonymous-read yes` / `no` | Turns the halfway step on or off. Does nothing if it is already set. |
+| `clear-retained` | Forgets every retained message: the city's last known state. Tiles publish theirs again when they reconnect. |
+
+It never makes, changes or prints a password. Logins stay a job for the teacher, on the broker, with `install.sh`.
+A mode greyctl sets is remembered here too, so your next `install.sh --go` keeps it.
+greyctl saves the mode in its snapshots, and its reset to zero puts the mode back and clears the retained messages.
+
+Try it on the broker by hand: `sudo mqtt-apply status`.
+
+## For ForgeRange and other programs: the interface
+
+The broker is a stand-alone service. Other programs (the ForgeRange city module, dashboards, scoring) use only these:
+
+| What | How |
+|---|---|
+| Read the city | MQTT to `mqtt.lab:1883` (or `8883` with TLS), subscribe to `cybercity/#`. In secure mode, log in as `monitor`. |
+| Send a command | Publish to `cybercity/<tile>/<id>/cmd`. In secure mode, log in as `teacher` or a user given that right in `users.conf`. |
+| City-wide message | Publish to `cybercity/city/alert` as `teacher`. |
+| Switch mode, clear state | Through greyctl (its API: see `../../white/control/README.md`), which calls `mqtt-apply`. Not directly. |
+| Is it up, and in which mode? | `greyctl status`, or the core check board (`../../white/core-check/`), which tries an MQTT login-free connect. |
+| Who did what | The broker log, copied to `syslog.lab` (step 8). |
+
+Passwords for `monitor` and `teacher` are made on the broker and shown once. A program that needs one keeps it in its
+own settings file outside git (ForgeRange: its `.env`).
+
 ## Check it
 
 ```bash
@@ -216,6 +258,8 @@ as a client with no login: "can read AND write" in open mode, "refused" in secur
 Tested 2026-11-27 on Ubuntu 24.04 (Mosquitto 2.0.18) on a test machine: open mode, secure mode with every
 `users.conf` rule (own topics allowed, other tiles' topics dropped, fire station preempt allowed, monitor read-only),
 anonymous read, TLS on 8883, new passwords, removed users, the syslog forward file, and re-runs that change nothing.
-Not yet tested: on the range VM on GREY, the DNS name through the registrar, and real tiles.
+Added 2026-11-30 and tested the same way: `mqtt-apply` (status, both modes, anonymous read, clear-retained, refusing
+anything else, doing nothing when already set) and the core check's MQTT row.
+Not yet tested: on the range VM on GREY, the DNS name through the registrar, greyctl over SSH, and real tiles.
 
 Ideas not built: WebSockets (port 9001) for a browser dashboard, and per-tile rate limits.

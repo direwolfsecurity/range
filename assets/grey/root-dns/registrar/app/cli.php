@@ -22,7 +22,7 @@ foreach ($args as $i => $a) {
     if (str_starts_with($a, '--registrant=')) { $who = substr($a, 13); unset($args[$i]); }
 }
 $args = array_values($args);
-if ($who === '' || mb_strlen($who) > 100) { fwrite(STDERR, "error: bad --registrant\n"); exit(1); }
+if ($who === '' || text_len($who) > 100) { fwrite(STDERR, "error: bad --registrant\n"); exit(1); }
 function fail(string $m): never { fwrite(STDERR, "error: $m\n"); exit(1); }
 function need_dom(string $s): array { [$l, $t] = split_fqdn($s); if (!valid_label($l) || !in_array($t, tlds(), true)) fail("bad domain or unknown TLD: $s"); return [$l, $t]; }
 function insert(string $l, string $t, array $rec, string $who = 'Range Admin'): void {
@@ -95,9 +95,9 @@ function import_all(array $snap): int {
         if ($e) fail("$l.$t: " . implode(' ', $e));
         $rows[] = array_merge($rec, [
             'label' => $l, 'tld' => $t,
-            'registrant' => mb_substr((string)($d['registrant'] ?? 'Range Admin'), 0, 100),
-            'email' => mb_substr((string)($d['email'] ?? ''), 0, 100),
-            'org' => mb_substr((string)($d['org'] ?? ''), 0, 100),
+            'registrant' => text_cut((string)($d['registrant'] ?? 'Range Admin'), 100),
+            'email' => text_cut((string)($d['email'] ?? ''), 100),
+            'org' => text_cut((string)($d['org'] ?? ''), 100),
             'code_hash' => (string)($d['code_hash'] ?? ''),
             'status' => ($d['status'] ?? 'active') === 'active' ? 'active' : (string)$d['status'],
         ]);
