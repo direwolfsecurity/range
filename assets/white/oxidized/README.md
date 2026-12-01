@@ -128,7 +128,7 @@ the backups). At the end the device lines say `FAIL` and the login line says `WA
 sudo bash install.sh --login
 ```
 
-It asks for the username (`dwadmin`), the password and the enable secret. Nothing is shown on screen, and they are
+It asks for the username (`dwadmin`), the password and the enable secret. If that user lands straight at `#` (the range gear does: `privilege 15`), press Enter at the enable secret: a secret there makes Oxidized wait for a password prompt that never comes. Nothing is shown on screen, and they are
 saved only in `/var/lib/oxidized/config` (only the `oxidized` user can read it). Never in git, never in this folder.
 Oxidized restarts and tries every device at once.
 
@@ -228,6 +228,8 @@ through the API, the scopes were enforced, and "back up now" worked. Nine unit t
 |---|---|
 | `core ... does not answer` | `ip route get 172.16.12.254` must say `dev ens19`. If it does, check that `MGMT-ONLY` on the device permits `172.16.12.0/24`. |
 | status `no_connection` (but the device answers) | Run `sudo bash install.sh --test core` (any device name). It logs in the way Oxidized does and prints the real reason and the last steps of the SSH conversation. Usually a wrong login (`--login` again) or an SSH key on the device that is too small (on the device: `crypto key generate rsa modulus 2048`). |
+| `--test` says `an enable secret is set, but the login lands at "#"` | The user is already privileged (`privilege 15`). Oxidized types `enable` and waits for a password prompt that never comes. `sudo bash install.sh --login` and press Enter at the enable secret. |
+| `never` right after `--go` | Oxidized restarted and hasn't tried yet. `--check` shows WAIT, not FAIL. Check again in a few minutes. |
 | status `fail` | Logged in, but a command failed. Usually the enable secret: `--login` again. Details: `journalctl -u oxidized`. |
 | `no device login yet` | `sudo bash install.sh --login` |
 | `/v1/info gave 502` | The API is not running: `journalctl -u direwolf-oxidized-api` |

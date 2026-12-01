@@ -450,6 +450,10 @@ def print_status(conf: dict) -> int:
     for word in ("failing", "never", "late"):
         if s[word]:
             print("   %-5s %s: %s" % ("WAIT" if word == "never" else "FAIL", word, ", ".join(s[word])))
+    if s["never"] and not s["failing"] and not s["late"]:
+        # Only "not tried yet" (Oxidized just started): not a failure. Exit code 2 = wait.
+        print("         Oxidized has not tried these yet. Check again in a few minutes.")
+        return 2
     return 1
 
 

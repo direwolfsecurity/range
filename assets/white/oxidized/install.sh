@@ -223,7 +223,9 @@ check() {
 
     say "Backups"
     if [[ -x /usr/local/sbin/oxidized-api ]]; then
-        if ! /usr/local/sbin/oxidized-api status; then
+        local rc=0
+        /usr/local/sbin/oxidized-api status || rc=$?
+        if (( rc == 1 )); then
             fails=$((fails + 1))
             echo "   To see why one fails:  sudo bash install.sh --test <device name>"
         fi
@@ -483,8 +485,8 @@ if (( CHANGED )) || ! systemctl is-active -q oxidized.service; then
 fi
 run systemctl restart direwolf-oxidized-api.service
 run systemctl reload-or-restart nginx.service
-echo "   waiting 20 seconds for Oxidized to start and try the devices ..."
-sleep 20
+echo "   waiting 60 seconds for Oxidized to start and try the devices ..."
+sleep 60
 
 check || true
 cat <<EOF
