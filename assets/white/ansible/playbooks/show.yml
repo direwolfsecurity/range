@@ -1,0 +1,26 @@
+---
+# about: Run one "show" command on each device and print the answer. Changes nothing.
+# rangeplay show LIMIT "show ..." runs this. dw_command must start with "show ".
+# License: GPL-3.0, Dire Wolf Security.
+- name: Show
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Only "show" commands here
+      ansible.builtin.assert:
+        that:
+          - dw_command is defined
+          - dw_command is match('show ')
+          - "'\n' not in dw_command"
+        fail_msg: 'This playbook only runs one "show ..." command.'
+        quiet: true
+
+    - name: Run it
+      ansible.netcommon.cli_command:
+        command: "{{ dw_command }}"
+      register: dw_out
+      check_mode: false          # a show changes nothing, so it runs in a dry run too
+
+    - name: What the device said
+      ansible.builtin.debug:
+        msg: "{{ dw_out.stdout_lines }}"

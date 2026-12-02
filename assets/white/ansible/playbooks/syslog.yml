@@ -1,0 +1,24 @@
+---
+# about: Send the core and edge routers' logs to the range syslog server (syslog.lab), save if changed.
+# The Firepowers are left out: their management port can't reach WHITECELL.
+# License: GPL-3.0, Dire Wolf Security.
+- name: Syslog to syslog.lab
+  hosts: all
+  gather_facts: false
+  vars:
+    dw_syslog_server: 172.16.12.30
+  tasks:
+    - name: IOS logging
+      cisco.ios.ios_config:
+        lines:
+          - service timestamps log datetime msec localtime
+          - logging trap informational
+          - "logging host {{ dw_syslog_server }}"
+        save_when: changed
+      register: dw_ios
+      when: ansible_network_os == 'cisco.ios.ios'
+
+    - name: What it sent (or would send, in a dry run)
+      ansible.builtin.debug:
+        msg: "{{ dw_ios.updates }}"
+      when: dw_ios is changed

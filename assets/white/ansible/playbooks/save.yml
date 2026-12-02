@@ -1,0 +1,16 @@
+---
+# about: Save the running config to startup on every device where they differ ("write memory").
+# License: GPL-3.0, Dire Wolf Security.
+- name: Save
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: IOS
+      cisco.ios.ios_config:
+        save_when: modified
+      when: ansible_network_os == 'cisco.ios.ios'
+
+    - name: ASA (it can't tell if they differ, so it always saves)
+      cisco.asa.asa_config:
+        save_when: always
+      when: ansible_network_os == 'cisco.asa.asa'
