@@ -107,6 +107,18 @@ sudo netplan apply
 ip route get 192.168.31.1      # should say "dev ens19 src 172.16.12.50"
 ```
 
+**Time:** sync the clock to the range time server (the GPS NTP Pi, 172.16.11.123), so backup times line up with
+the gear's logs. The route above already sends it out the WHITECELL card. Ubuntu uses systemd-timesyncd:
+
+```bash
+sudo mkdir -p /etc/systemd/timesyncd.conf.d
+printf '[Time]\nNTP=172.16.11.123\nFallbackNTP=ntp.ubuntu.com\n' | sudo tee /etc/systemd/timesyncd.conf.d/range.conf
+sudo systemctl restart systemd-timesyncd
+timedatectl timesync-status     # "Server: 172.16.11.123", and a small Offset
+```
+
+`FallbackNTP` is only used if the Pi can't be reached (this server keeps internet through the first card).
+
 **DNS:** this server keeps the building's DNS for good. It reaches every device by address and never needs a range
 name, so it does not switch to `172.16.11.10` like the grey servers do.
 
