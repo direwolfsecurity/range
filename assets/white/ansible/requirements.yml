@@ -1,0 +1,17 @@
+# The Ansible collections for Cisco gear, pinned to git tags.
+# install.sh installs them into /opt/direwolf-ansible/collections. Change a version here,
+# then run install.sh --go again.
+# License: GPL-3.0, Dire Wolf Security.
+collections:
+  - name: https://github.com/ansible-collections/ansible.netcommon.git
+    type: git
+    version: v8.8.0
+  - name: https://github.com/ansible-collections/ansible.utils.git
+    type: git
+    version: v6.1.1
+  - name: https://github.com/ansible-collections/cisco.ios.git
+    type: git
+    version: v11.7.1
+  - name: https://github.com/ansible-collections/cisco.asa.git
+    type: git
+    version: v7.0.0

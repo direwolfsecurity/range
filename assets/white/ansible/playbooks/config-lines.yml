@@ -1,0 +1,37 @@
+---
+# about: Add config lines to IOS or ASA devices (dw_lines, inside dw_parents if given), save if changed.
+# rangeplay lines LIMIT "line" ["line" ...] [--in "interface X"] runs this.
+# A line that is already there is left alone. "no ..." lines take something out.
+# License: GPL-3.0, Dire Wolf Security.
+- name: Config lines
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Lines to add
+      ansible.builtin.assert:
+        that:
+          - dw_lines is defined
+          - dw_lines | length > 0
+        fail_msg: "Give at least one config line (dw_lines)."
+        quiet: true
+
+    - name: IOS (3750, 2811)
+      cisco.ios.ios_config:
+        lines: "{{ dw_lines }}"
+        parents: "{{ dw_parents | default(omit) }}"
+        save_when: changed
+      register: dw_ios
+      when: ansible_network_os == 'cisco.ios.ios'
+
+    - name: ASA (Firepower)
+      cisco.asa.asa_config:
+        lines: "{{ dw_lines }}"
+        parents: "{{ dw_parents | default(omit) }}"
+        save_when: changed
+      register: dw_asa
+      when: ansible_network_os == 'cisco.asa.asa'
+
+    - name: What it sent (or would send, in a dry run)
+      ansible.builtin.debug:
+        msg: "{{ (dw_ios.updates | default([])) + (dw_asa.updates | default([])) }}"
+      when: (dw_ios.changed | default(false)) or (dw_asa.changed | default(false))
