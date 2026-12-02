@@ -74,7 +74,12 @@ Without internet, GPS is the only source and gets the `*`.
    On Raspberry Pi OS (NetworkManager), list connections with `nmcli con show`, then for that connection:
    `sudo nmcli con mod "<connection>" ipv4.method manual ipv4.addresses 172.16.11.123/24 ipv4.gateway 172.16.11.254 ipv4.dns 172.16.11.10 ipv4.ignore-auto-dns yes`
    and `sudo nmcli con up "<connection>"`.
+   Plug its cable into a GREY port on the core switch (FastEthernet1/0/1 to 1/0/8, VLAN 110).
 3. Run `sudo bash install.sh --check`. The `GPS` line should get the `*` within a few minutes.
+4. Give it its names. On the Proxmox host: `bash core/build-core.sh --go --from names --replace-zero`
+   (registers `time.lab` and `ntp.lab` from `EXTRA_NAMES` in `core/core.conf`, then saves the core's clean
+   snapshot again, so a reset keeps the names). The reverse name (PTR) `time.lab` comes from the range registry.
+5. From Kali, `python3 core-check.py` (`assets/white/core-check`) shows a `time.lab` row: stratum 1, synced to GPS.
 
 On range DNS, `pool.ntp.org` points back at this Pi (the connectivity-check server answers that name with the time server).
 If `chronyc sources` lists the Pi's own address as a source, comment out the `pool` line in `/etc/chrony/chrony.conf`
@@ -89,6 +94,9 @@ A later `git pull` or package install needs internet DNS again for a few minutes
 | Cisco ASA / Firepower | `ntp server <Pi address> source outside` |
 | Proxmox, Linux with chrony | `server <Pi address> iburst` in `/etc/chrony/chrony.conf` |
 | Windows domain controller | `w32tm /config /manualpeerlist:<Pi address> /syncfromflags:manual /reliable:yes /update` |
+
+Range names that point at it: `time.lab`, `ntp.lab`, and (through check.lab) `pool.ntp.org`, `time.windows.com`,
+`time.apple.com`, `time.google.com` and `ntp.ubuntu.com`. So most devices find it with their factory settings.
 
 Test from another machine:
 

@@ -28,7 +28,7 @@ To build the whole core on a Proxmox host in one go (containers, installs, names
 | # | Asset | Folder | What it is | Status |
 |---|---|---|---|---|
 | 0 | Registry file | `network\registry\` | The source of truth above, and `registry.py`, which reads and checks it for every generator. | Written: 30 networks, 14 made-up owners |
-| 1 | Time server | `time\` | GPS-fed NTP on the 5G Pi, which is also the range's 5G link. Build guide: `time\5g\ntp\`. | Pi set up, waiting for a cable move onto the range (Tuesday 2026-12-01) |
+| 1 | Time server | `time\` | GPS-fed NTP on the 5G Pi, which is also the range's 5G link. Build guide: `time\5g\ntp\`. | Pi set up. On the range at 172.16.11.123 (`time.lab`, `ntp.lab`); on the core-check board |
 | 2 | Root DNS (two servers) | `root-dns\` | Authoritative only, recursion off. Second server pulls the zone by transfer. Includes root-hint scripts for resolvers. | Built on the range (root-a .11, root-b .12) |
 | 3 | TLD and reverse DNS | `reverse-dns\` | Reverse DNS: a PTR for every registry address (`192-168-103-5.austin.bluestem.lab`), the made-up ISPs' forward zones, and `arpa` handed over by the root. The TLDs (`.com`, `.org`, `.lab` ...) stay on the roots, hosted by the registrar (#11): decided 2026-11-28. | Script written and tested on a test machine, not built on the range yet |
 | 4 | Public resolver | `root-dns\` (`set-root-hints-ubuntu.sh`) | The range's "8.8.8.8" at 172.16.11.10. Unbound with our root hints. | Built on the range |
