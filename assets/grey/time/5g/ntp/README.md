@@ -57,9 +57,11 @@ The script is safe to run again. Before it replaces a file, it copies the old on
 GPS time reaches the Pi over USB a fraction of a second late. chrony can measure how late, but only while it can also see internet time servers.
 
 1. Leave the Pi running with internet for 30 minutes after it gets a fix.
-2. Run `chronyc sourcestats`. Read the `Offset` column on the `GPS` line. Example: `-180ms`.
-3. Flip the sign and give it in seconds: `sudo bash install.sh --offset 0.180 --go`
-4. Wait 10 minutes. The `GPS` offset in `chronyc sourcestats` should now be within about 20 ms of zero.
+2. Run `chronyc sources`. Read the first number under `Last sample` on the `GPS` line. Example: `+180ms`.
+3. Give the SAME sign, in seconds: `sudo bash install.sh --offset 0.180 --go` (for `-180ms`: `--offset -0.180`).
+   (Tested on the range Pi 2026-12-02: reading +18 ms, `--offset -0.018` made it +37 ms. So keep the sign.)
+4. Wait 10 minutes. The `GPS` number should now be within about 20 ms of zero. If it moved further away,
+   flip the sign of your `--offset`.
 
 The script keeps this offset when you run it again, unless you give a new `--offset`.
 
@@ -75,15 +77,19 @@ Without internet, GPS is the only source and gets the `*`.
    `sudo nmcli con mod "<connection>" ipv4.method manual ipv4.addresses 172.16.11.123/24 ipv4.gateway 172.16.11.254 ipv4.dns 172.16.11.10 ipv4.ignore-auto-dns yes`
    and `sudo nmcli con up "<connection>"`.
    Plug its cable into a GREY port on the core switch (FastEthernet1/0/1 to 1/0/8, VLAN 110).
-3. Run `sudo bash install.sh --check`. The `GPS` line should get the `*` within a few minutes.
+3. Run `sudo bash install.sh --gps-only --go` (GPS only, see below), then `sudo bash install.sh --check`.
+   The `GPS` line should get the `*` within a few minutes.
 4. Give it its names. On the Proxmox host: `bash core/build-core.sh --go --from names --replace-zero`
    (registers `time.lab` and `ntp.lab` from `EXTRA_NAMES` in `core/core.conf`, then saves the core's clean
    snapshot again, so a reset keeps the names). The reverse name (PTR) `time.lab` comes from the range registry.
 5. From Kali, `python3 core-check.py` (`assets/white/core-check`) shows a `time.lab` row: stratum 1, synced to GPS.
 
 On range DNS, `pool.ntp.org` points back at this Pi (the connectivity-check server answers that name with the time server).
-If `chronyc sources` lists the Pi's own address as a source, comment out the `pool` line in `/etc/chrony/chrony.conf`
-and run `sudo systemctl restart chrony`. GPS is the only source it needs.
+Once it is on the range (and the offset is tuned), turn off the internet time servers so GPS is the source:
+`sudo bash install.sh --gps-only --go`. It puts a `#` in front of the `pool`/`server` lines in
+`/etc/chrony/chrony.conf` (and `/etc/chrony/sources.d/`), keeps a copy, and restarts chrony. If the range can still
+reach the internet, chrony otherwise keeps using internet servers and the core-check board says "not GPS".
+To undo it, take the `#` off those lines and `sudo systemctl restart chrony`.
 A later `git pull` or package install needs internet DNS again for a few minutes.
 
 ## Point clients at it

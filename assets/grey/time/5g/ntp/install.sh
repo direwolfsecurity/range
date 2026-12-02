@@ -8,6 +8,7 @@
 #   sudo bash install.sh                     test mode: shows what it would do, changes nothing
 #   sudo bash install.sh --go                does it
 #   sudo bash install.sh --offset 0.180 --go sets the GPS offset (README step "Tune the offset")
+#   sudo bash install.sh --gps-only --go     on the range: turn off the internet time servers, GPS only
 #   sudo bash install.sh --check             shows GPS, NTP and service status, changes nothing
 #
 # Safe to run again. Files it replaces are first copied to /var/backups/direwolf-ntp/.
@@ -31,13 +32,15 @@ BACKUP_DIR="/var/backups/direwolf-ntp/$(date +%Y%m%d-%H%M%S)"
 GO=0
 CHECK=0
 OFFSET=""
+GPS_ONLY=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --go)     GO=1 ;;
         --check)  CHECK=1 ;;
         --offset) OFFSET="${2:-}"; shift ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        --gps-only) GPS_ONLY=1 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
     esac
     shift
@@ -142,7 +145,8 @@ if [[ -z "$OFFSET" && -f "$CHRONY_CONF" ]]; then
     OFFSET="$(grep -oP '^refclock SHM 0 .*offset \K-?[0-9.]+' "$CHRONY_CONF" || true)"
     [[ -n "$OFFSET" ]] && echo "   keeping the offset already on the Pi: $OFFSET s"
 fi
-sed "s|offset [-0-9.]*|offset ${OFFSET:-0.0}|" "$HERE/etc/chrony/conf.d/direwolf-gps.conf" > "$STAGE/chrony.conf"
+# Only on the refclock line: the comments above it also say "offset".
+sed "/^refclock /s|offset [-0-9.]*|offset ${OFFSET:-0.0}|" "$HERE/etc/chrony/conf.d/direwolf-gps.conf" > "$STAGE/chrony.conf"
 
 # ---- 1. Packages ----
 say "1. Packages"
@@ -174,6 +178,23 @@ put "$HERE/systemd/gnss-on.timer"                "/etc/systemd/system/gnss-on.ti
 put "$HERE/systemd/gps-snapshot.service"         "/etc/systemd/system/gps-snapshot.service"  0644
 put "$HERE/html/index.html"                      "$WEB_ROOT/index.html"                      0644
 run mkdir -p "$WEB_ROOT/temp" "$WEB_ROOT/vendor/leaflet"
+
+# --gps-only: put a # in front of every pool/server line chrony would use besides GPS.
+# With internet in reach, chrony prefers those servers. On the range, GPS must be the source.
+# On range DNS, pool.ntp.org would also point back at this Pi itself.
+if (( GPS_ONLY )); then
+    for f in /etc/chrony/chrony.conf /etc/chrony/sources.d/*.sources; do
+        [[ -f "$f" ]] && grep -qE '^(pool|server|peer) ' "$f" || continue
+        if (( GO )); then
+            mkdir -p "$BACKUP_DIR$(dirname "$f")"
+            cp -p "$f" "$BACKUP_DIR$f"
+            sed -i -E 's/^(pool|server|peer) /#&/' "$f"
+            printf '   internet time servers off in: %s (old copy backed up)\n' "$f"
+        else
+            printf '   would turn off the internet time servers in: %s\n' "$f"
+        fi
+    done
+fi
 run chown -R www-data:www-data "$WEB_ROOT/temp"
 
 # ---- 4. Leaflet (map library) - downloaded, not stored in the repo ----

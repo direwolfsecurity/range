@@ -1033,9 +1033,11 @@ def test_ntp(asset: Asset) -> list[Check]:
             return "fail", "answers, but says its own clock is not synchronised (no GPS fix yet?)"
         if reply.stratum == 1 and reply.refid == "GPS":
             return "ok", "stratum 1, synced to GPS"
-        source = "its own clock" if reply.refid.startswith("127.127.") else reply.refid
-        return "warn", (f"stratum {reply.stratum}, synced to {source}, not GPS. Lost its fix? "
-                        "On the Pi: sudo bash install.sh --check")
+        if reply.refid.startswith("127.127."):
+            return "warn", (f"stratum {reply.stratum}, synced to its own clock, not GPS. Lost its fix? "
+                            "On the Pi: sudo bash install.sh --check")
+        return "warn", (f"stratum {reply.stratum}, synced to {reply.refid} (an internet server), not GPS. "
+                        "On the Pi: sudo bash install.sh --gps-only --go")
 
     def our_clock():
         reply = ntp_query(NTP_IP)
