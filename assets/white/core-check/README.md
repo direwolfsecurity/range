@@ -20,6 +20,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the script. Dire Wolf Security
 | whois.lab | 172.16.11.43 | name; whois on port 43; RDAP; `whois.arin.net` and friends point to it |
 | geoip.lab | 172.16.11.50 | name; `/whoami` knows where you are; the databases download; the geoipupdate endpoint answers |
 | maps.lab | 172.16.11.60 | name (a warning with the registrar line if `maps.lab` is not registered); `/health`; a world tile; a street-level PNG and a vector tile over the test point (Monaco) |
+| time.lab | 172.16.11.123 | the GPS-fed NTP Pi (not a container). Name (a warning if `time.lab` is not registered); an NTP question on UDP 123: stratum 1 synced to `GPS` is good, its own clock means it lost its fix, "not synchronised" fails; how far this machine's clock is off (information only); `pool.ntp.org` and `time.windows.com` point to it; its PTR is `time.lab`; its satellite page says it has a GPS fix |
 | mqtt.lab | 172.16.11.83 | name (a warning with the registrar line if `mqtt.lab` is not registered); an MQTT connect with no login, which shows the mode: accepted = open (or secure with anonymous read), "not authorised" = secure |
 | oxidized (white cell) | 172.16.12.50 | the web page answers and asks for a login; the token API answers and asks for a token; with `OXIDIZED_TOKEN` set, every network device is backed up (and how long ago) |
 | greyctl (white cell) | 172.16.12.40 | the range control API answers `/v1/health` over HTTPS trusted by the range root (a warning while it is still plain HTTP, or when its hand-made certificate has under 14 days left); it asks for a token; with `GREYCTL_TOKEN` set, greyctl reaches every grey server it controls and the `zero` snapshot is saved |
@@ -27,8 +28,6 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the script. Dire Wolf Security
 
 Then a **live DNS walk**: it asks root-a directly and follows the referrals by hand (no resolver, no cache),
 once for a name (`whois.lab`) and once backwards for an address (`172.16.11.30` → `check.lab` via `arpa`).
-
-Not checked yet: the NTP/time server (add it when it is built).
 
 **White cell rows** (oxidized, greyctl, syslog.lab) only answer machines on WHITECELL (172.16.12.x): the core's WHITE-PROTECT list blocks everyone else. Run the board from Kali on WHITECELL. If a white row says "a router or firewall on the way blocks it", check which network this machine is on.
 
@@ -99,6 +98,8 @@ in the room, paste it into `CA_FINGERPRINT` and the check fails if the CA ever h
 | reverse-dns: `reverse DNS itself has no PTR` | The reverse DNS server is missing that address. | On rdns: `sudo bash install.sh --check`, then `--go` again. |
 | ca.lab: `short-lived cert (N h left, renews itself)` | Normal. step-ca gives its own HTTPS certificate a 24-hour life and renews it by itself. It only warns when under an hour is left. | Nothing. |
 | maps.lab: `name: maps.lab is not registered yet` | The map server works by IP, but its name is not on the registrar. | On root-a: `sudo -u www-data php /opt/registrar/cli.php add-a maps.lab 172.16.11.60`, then `sudo registrar-apply`. |
+| time.lab: `PENDING` or `port 123 is closed` | The NTP Pi is not on GREY yet, or chrony is not running on it. | Plug it into a GREY port on the core (Fa1/0/1-8), give it 172.16.11.123 (`assets/grey/time/5g/ntp/README.md`, "Move it onto the range"), then on the Pi: `sudo bash install.sh --check`. |
+| time.lab: `synced to its own clock, not GPS` | chrony answers, but from the Pi's own clock (`local stratum 8`): GPS has no fix. Clients still get one shared time. | On the Pi: `sudo bash install.sh --check`, and the README's "If something is wrong". |
 | oxidized: `backups: ... not: edge-2` | The backup server works, but it can't back up that device. | On the backup server: `sudo bash install.sh --check` says why (route, login, enable secret). |
 | oxidized: `403: this machine is not in API_ALLOW` | The backup server only lets in WHITECELL. | Run the board from Kali (172.16.12.253), or add your network to `API_ALLOW_EXTRA` in `/etc/direwolf-oxidized/local.conf` on the backup server. |
 | whois.lab: `whois.arin.net & co ... not yet` | check.lab knows the names, but the registrar does not send those domains to check.lab yet. | On check: `sudo bash install.sh --registrar`. Run the lines it prints on root-a ("already registered" lines are fine), then `sudo registrar-apply`. On the resolver: `sudo unbound-control flush_zone arin.net` (and ripe.net, iana.org), or wait 5 minutes. |

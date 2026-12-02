@@ -25,7 +25,7 @@
 # shell it also shows whether every network device is backed up. And the range control server
 # (greyctl): with GREYCTL_TOKEN set, whether it reaches every grey server and has a "zero" snapshot.
 #
-# Not checked yet (on purpose): the NTP/time server. Add it here when it is built.
+# Also the range time server (the GPS-fed NTP Pi, time.lab): does it answer NTP, and is it on GPS?
 #
 # License: GPL-3.0, Dire Wolf Security.
 # =============================================================================
@@ -60,6 +60,7 @@ WHOIS_IP = "172.16.11.43"          # whois.lab
 GEOIP_IP = "172.16.11.50"          # geoip.lab
 MAPS_IP = "172.16.11.60"           # maps.lab (offline map tiles)
 MQTT_IP = "172.16.11.83"           # mqtt.lab (Cyber City message broker)
+NTP_IP = "172.16.11.123"           # time.lab (the GPS-fed NTP Pi, assets/grey/time/5g/ntp). A Pi, not a container.
 OXIDIZED_IP = "172.16.12.50"       # config backups (white cell, assets/white/oxidized). No .lab name.
 CONTROL_IP = "172.16.12.40"        # range control server, greyctl (white cell, assets/white/control). No .lab name.
 SYSLOG_IP = "172.16.12.30"         # syslog.lab (white cell, assets/white/syslog)
@@ -76,6 +77,7 @@ GEOIP_NAME = "geoip.lab"
 MAPS_NAME = "maps.lab"
 MQTT_NAME = "mqtt.lab"
 SYSLOG_NAME = "syslog.lab"
+NTP_NAME = "time.lab"
 
 # The map check asks for one street-level tile over this point (TEST_LAT/TEST_LON in maps.conf).
 MAP_TEST_LAT = 43.7384             # Monaco
@@ -125,6 +127,9 @@ CHECK_PAGES = [
 
 # Real whois server names that the range answers with whois.lab.
 WELL_KNOWN_WHOIS_NAMES = ["whois.arin.net", "whois.ripe.net", "whois.iana.org"]
+
+# Real time server names that the range answers with the NTP Pi (check.lab's names.conf, "ntp" lines).
+WELL_KNOWN_NTP_NAMES = ["pool.ntp.org", "time.windows.com"]
 
 TIMEOUT = 2.5          # seconds to wait for any one answer
 # -----------------------------------------------------------------------------
@@ -958,6 +963,121 @@ def test_syslog(asset: Asset) -> list[Check]:
     return checks
 
 
+# ---- time server (NTP) -------------------------------------------------------------
+NTP_PORT = 123
+NTP_EPOCH = 2208988800          # seconds from 1900 (NTP's start) to 1970 (Unix's start)
+
+
+@dataclass
+class NtpReply:
+    leap: int           # 3 = "my clock is not synchronised"
+    stratum: int        # 1 = fed by a reference clock (our GPS), 16 = not synchronised
+    refid: str          # what it is synced to: "GPS", or an address
+    offset: float       # the server's clock minus this machine's, in seconds
+    ms: float           # round trip
+
+
+def ntp_time(raw: bytes) -> float:
+    seconds, fraction = struct.unpack(">II", raw)
+    return seconds - NTP_EPOCH + fraction / 2**32
+
+
+def ntp_query(ip: str) -> NtpReply:
+    """Ask one NTP question (version 4, client mode) and read the answer.
+    A closed port comes back as ConnectionRefusedError, no answer as socket.timeout."""
+    sent = time.time()
+    seconds = int(sent) + NTP_EPOCH
+    fraction = random.getrandbits(32)          # random low bits: the answer must echo them back
+    stamp = struct.pack(">II", seconds, fraction)
+    packet = bytes([0x23]) + bytes(39) + stamp  # 0x23 = leap 0, version 4, mode 3 (client)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(TIMEOUT)
+        sock.connect((ip, NTP_PORT))
+        start = time.monotonic()
+        sock.send(packet)
+        reply = sock.recv(512)
+        ms = (time.monotonic() - start) * 1000
+    got = time.time()
+    if len(reply) < 48 or (reply[0] & 0x07) != 4:
+        raise ValueError("not an NTP server answer")
+    if reply[24:32] != stamp:
+        raise ValueError("NTP answer is not for our question")
+    stratum = reply[1]
+    raw_id = reply[12:16]
+    if stratum <= 1:
+        refid = raw_id.rstrip(b"\x00").decode("ascii", "replace")
+    else:
+        refid = ".".join(str(b) for b in raw_id)
+    received = ntp_time(reply[32:40])
+    answered = ntp_time(reply[40:48])
+    offset = ((received - sent) + (answered - got)) / 2
+    return NtpReply(reply[0] >> 6, stratum, refid, offset, ms)
+
+
+def test_ntp(asset: Asset) -> list[Check]:
+    checks: list[Check] = []
+
+    def name():
+        got = lookup_a(NTP_NAME)
+        if NTP_IP in got:
+            return "ok", f"{NTP_NAME} -> {NTP_IP}"
+        if not got:
+            return "warn", (f"{NTP_NAME} is not registered yet. On pve5: bash core/build-core.sh --go "
+                            f"--from names (or on root-a: cli.php add-a {NTP_NAME} {NTP_IP}, then registrar-apply)")
+        return "fail", f"{NTP_NAME} -> {', '.join(got)} (want {NTP_IP})"
+
+    def time_answer():
+        reply = ntp_query(NTP_IP)
+        asset.ms = reply.ms
+        if reply.leap == 3 or reply.stratum == 0 or reply.stratum >= 16:
+            return "fail", "answers, but says its own clock is not synchronised (no GPS fix yet?)"
+        if reply.stratum == 1 and reply.refid == "GPS":
+            return "ok", "stratum 1, synced to GPS"
+        source = "its own clock" if reply.refid.startswith("127.127.") else reply.refid
+        return "warn", (f"stratum {reply.stratum}, synced to {source}, not GPS. Lost its fix? "
+                        "On the Pi: sudo bash install.sh --check")
+
+    def our_clock():
+        reply = ntp_query(NTP_IP)
+        off = reply.offset
+        words = "ahead of" if off < 0 else "behind"      # server minus us: below 0 means we are ahead
+        # Shown for information: a big number means THIS machine's clock is off, not the server.
+        return "ok", f"this machine is {abs(off):.3f} s {words} the time server"
+
+    def well_known():
+        wrong = [n for n in WELL_KNOWN_NTP_NAMES if NTP_IP not in lookup_a(n)]
+        if not wrong:
+            return "ok", f"{', '.join(WELL_KNOWN_NTP_NAMES)} -> {NTP_IP}"
+        return "warn", (f"not yet: {', '.join(wrong)}. NTP_IP in check.lab's check.conf, then on check: "
+                        "sudo bash install.sh --go")
+
+    def ptr():
+        reply = dns_query(RESOLVER_IP, reverse_name(NTP_IP), "PTR")
+        names = [r.data for r in reply.answers if r.rtype == "PTR"]
+        if NTP_NAME in names:
+            return "ok", f"{NTP_IP} -> {NTP_NAME}"
+        return "warn", f"{NTP_IP} -> {', '.join(names) or 'nothing'} (want {NTP_NAME})"
+
+    def dashboard():
+        page = http_get(NTP_IP, NTP_IP, "/temp/gps.json")
+        if page.status != 200:
+            return "warn", f"satellite page: HTTP {page.status} (gps-snapshot.service running?)"
+        data = json.loads(page.body)
+        status = data.get("status")
+        used = data.get("satellites_used")
+        if status == "ok":
+            return "ok", f"GPS fix {data.get('fix_mode')}, {used} satellites used"
+        return "warn", f"GPS status '{status}' (see the Pi's README, 'If something is wrong')"
+
+    run("name", name, checks)
+    run("NTP :123", time_answer, checks)
+    run("clock offset", our_clock, checks)
+    run("pool.ntp.org & co", well_known, checks)
+    run("PTR via resolver", ptr, checks)
+    run("GPS fix", dashboard, checks)
+    return checks
+
+
 def all_assets() -> list[Asset]:
     return [
         Asset("resolver", RESOLVER_IP, "range DNS, air-gapped", 53, test_resolver),
@@ -971,6 +1091,7 @@ def all_assets() -> list[Asset]:
         Asset(GEOIP_NAME, GEOIP_IP, "GeoIP databases", 80, test_geoip),
         Asset(MAPS_NAME, MAPS_IP, "offline map tiles", 80, test_maps),
         Asset(MQTT_NAME, MQTT_IP, "city message broker", 1883, test_mqtt),
+        Asset(NTP_NAME, NTP_IP, "GPS time server (NTP)", NTP_PORT, test_ntp),
         Asset("oxidized", OXIDIZED_IP, "config backups (white)", 80, test_oxidized),
         Asset("greyctl", CONTROL_IP, "range control (white)", CONTROL_PORT, test_control),
         Asset(SYSLOG_NAME, SYSLOG_IP, "log collector (white)", 514, test_syslog),
@@ -984,6 +1105,8 @@ def all_assets() -> list[Asset]:
 #   no answer    -> nothing at that address yet: PENDING (DOWN with --strict)
 # =============================================================================
 def knock(ip: str, port: int) -> str:
+    if port == NTP_PORT:
+        return knock_ntp(ip)
     try:
         with socket.create_connection((ip, port), timeout=TIMEOUT):
             return "open"
@@ -991,6 +1114,21 @@ def knock(ip: str, port: int) -> str:
         return "refused"
     except OSError as e:
         # "Packet filtered" / "No route to host": a router or firewall on the way said no.
+        if e.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EACCES, errno.EPERM):
+            return "blocked"
+        return "silent"
+
+
+def knock_ntp(ip: str) -> str:
+    """NTP is UDP, so there is no connection to knock on. Ask it the time instead."""
+    try:
+        ntp_query(ip)
+        return "open"
+    except ConnectionRefusedError:
+        return "refused"
+    except (ValueError, struct.error):
+        return "open"            # something answered on 123; the checks say what is wrong
+    except OSError as e:
         if e.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EACCES, errno.EPERM):
             return "blocked"
         return "silent"

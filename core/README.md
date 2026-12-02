@@ -19,7 +19,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | `roots` | root-a, then root-b: `setup-root-dns.sh`, then the registrar. |
 | `resolver` | The range resolver (Unbound, our root hints, answers the range networks). |
 | `servers` | reverse DNS, ca, check, whois, geoip, mqtt, syslog, control: each one's `install.sh --go`. |
-| `names` | Registers every name on the registrar on root-a (`ca.lab`, `check.lab`, `whois.lab`, the `arpa` hand-off, the made-up ISPs, the real-world names check.lab answers, `maps.lab` ...). |
+| `names` | Registers every name on the registrar on root-a (`ca.lab`, `check.lab`, `whois.lab`, the `arpa` hand-off, the made-up ISPs, the real-world names check.lab answers, `maps.lab`, `time.lab` ...). |
 | `keys` | Adds greyctl's SSH key on root-a, rdns, whois, geoip and mqtt, locked to one command each. |
 | `tls` | Makes greyctl's HTTPS certificate on ca.lab and puts it on control. |
 | `check` | Each box: DNS and its `install.sh --check`. Then `greyctl status` and `core-check` (run from control). |
@@ -51,7 +51,10 @@ each grey server with a lock: it works only from the control server's address an
 - **Tokens.** `greyctl token add kali read`, `greyctl token add forgerange exercise`. Shown once.
 - **Clients.** Trusting the new range root CA on Kali and Windows (`assets/grey/ca/` README step 4).
   A new CA means a new root: clients must trust it again.
-- **The physical gear**: the core switch, the edges and the 5G NTP Pi.
+- **The physical gear**: the core switch, the edges and the 5G NTP Pi. The Pi is set up by hand from
+  `assets/grey/time/5g/ntp/` (it needs its GPS antenna and a GREY port, Fa1/0/1-8 on the core). `EXTRA_NAMES`
+  registers `time.lab` and `ntp.lab` for it, and the `check` step's core-check board shows whether it is on GPS.
+  It has no exercise data, so greyctl does not snapshot or reset it.
 - **VMs.** The script builds containers only. The map server and Oxidized are VMs built by hand from their own
   guides. `EXTRA_NAMES` registers `maps.lab`. If you build the MQTT broker as a VM instead of a container, leave its
   `BOXES` line out and set `MQTT_VM` to its address: the script registers `mqtt.lab`, tells greyctl where it is, and

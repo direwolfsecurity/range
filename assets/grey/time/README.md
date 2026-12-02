@@ -1,6 +1,7 @@
 # time
 
-The range's clock. Grey cell, VLAN 110, proposed address 172.16.11.123.
+The range's clock. Grey cell, VLAN 110, address 172.16.11.123, names `time.lab` and `ntp.lab`.
+The grey core check board (`assets/white/core-check`) has a `time.lab` row.
 
 Every log, ticket and scoring event on the range needs the same time, and the range is often
 air-gapped (CLOSED mode), so time can't come from the internet. It comes from GPS satellites instead.
