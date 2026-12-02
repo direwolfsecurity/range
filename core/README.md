@@ -55,6 +55,11 @@ each grey server with a lock: it works only from the control server's address an
   `assets/grey/time/5g/ntp/` (it needs its GPS antenna and a GREY port, Fa1/0/1-8 on the core). `EXTRA_NAMES`
   registers `time.lab` and `ntp.lab` for it, and the `check` step's core-check board shows whether it is on GPS.
   It has no exercise data, so greyctl does not snapshot or reset it.
+- **Time on pve5.** Containers have no clock of their own: every core container reads pve5's clock. So point pve5
+  at the range time server (the GPS NTP Pi) once, and the whole core follows it. On pve5:
+  `echo 'server 172.16.11.123 iburst prefer' > /etc/chrony/sources.d/range.sources`, then `chronyc reload sources`.
+  After 30 seconds `chronyc sources` should show `^* 172.16.11.123`. pve5's internet servers stay as a backup.
+  VMs (maps, Oxidized, Kali) have their own clocks: each guide has its own time step.
 - **VMs.** The script builds containers only. The map server and Oxidized are VMs built by hand from their own
   guides. `EXTRA_NAMES` registers `maps.lab`. If you build the MQTT broker as a VM instead of a container, leave its
   `BOXES` line out and set `MQTT_VM` to its address: the script registers `mqtt.lab`, tells greyctl where it is, and
