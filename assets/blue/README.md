@@ -2,7 +2,11 @@
 
 Blue assets are what students build and defend. One folder per asset; see `..\README.md` for the layout.
 
-Expected here (none started):
+Started:
+
+- [`team-proxmox/`](team-proxmox/): each team's Proxmox server. Build, users, lockdown, network (running list).
+
+Expected here:
 
 - Pod domain controllers (10.10.10.10 and .11)
 - Pod workstations

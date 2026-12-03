@@ -1,0 +1,29 @@
+# /etc/network/interfaces for a team Proxmox server (example).
+# vmbr0 = the network card plugged into the student switch.
+# Keep YOUR server's real card name, address and gateway. Only the three
+# bridge-vlan lines are new.
+#
+# On the switch port: management is untagged (native), student VMs are tagged.
+# Replace <STUDENT_VLAN> with the student VM VLAN number.
+
+auto lo
+iface lo inet loopback
+
+iface eno1 inet manual
+
+auto vmbr0
+iface vmbr0 inet static
+        address <PVE_MGMT_IP>/24
+        gateway <MGMT_GATEWAY>
+        bridge-ports eno1
+        bridge-stp off
+        bridge-fd 0
+        # New: the bridge understands VLAN tags.
+        bridge-vlan-aware yes
+        # New: only the student VLAN may leave this server tagged.
+        # (The host's own management address rides untagged.)
+        bridge-vids <STUDENT_VLAN>
+
+# Other bridges (for example the one to the team firewall) stay as they are.
+
+source /etc/network/interfaces.d/*

@@ -3,7 +3,7 @@
 The real Cisco gear in the classroom range, as built, cleaned up and ready to load again.
 
 `gencfg.py` (one folder up) builds configs for a range of any size. These files are the other half:
-the exact configs running on our three boxes today. Use them to rebuild our range, or as a worked example
+the exact configs running on our boxes today. Use them to rebuild our range, or as a worked example
 for your own.
 
 | Folder | Device | Job |
@@ -11,8 +11,8 @@ for your own.
 | [`core/`](core/) | Catalyst 3750v2-48PS (48-port layer 3 switch) | The middle of the range. Gateway for every shared network, DHCP for the city, the one cable to the outside world. |
 | [`edge-1/`](edge-1/) | Cisco 2811 + NM-16ESW (16-port switch module) | Seat row 1: firewalls 1-01 to 1-15 (192.168.101-115). |
 | [`edge-2/`](edge-2/) | Cisco 2811 + NM-16ESW | Seat row 2: firewalls 2-01 to 2-15 (192.168.201-215). |
+| [`student-switch/`](student-switch/) | Catalyst 2960 (three of them) | Team Proxmox servers: management and student VM networks. Full configs not in yet; the Proxmox port template is. |
 
-The classroom switches are **not** here. They belong to the school network, not the range.
 
 ## How it fits together
 

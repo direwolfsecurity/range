@@ -1,0 +1,41 @@
+! Student switch (Catalyst 2960): port to a team Proxmox server.
+! One port, two networks:
+!   <MGMT_VLAN>    = Proxmox management (10.10.35.0/24). UNTAGGED (native), so the
+!                    Proxmox host keeps its address on plain vmbr0 and nothing on
+!                    the host has to move.
+!   <STUDENT_VLAN> = student VMs (10.12.12.0/24, has internet). TAGGED.
+! Nothing else is allowed on the port.
+!
+! Fill in <PORT>, <TEAM>, <MGMT_VLAN>, <STUDENT_VLAN>. Do NOT paste this while you
+! are connected through the port you are changing. See README.md, "Cut over".
+
+interface <PORT>
+ description pve-<TEAM> trunk: mgmt native <MGMT_VLAN>, student VMs <STUDENT_VLAN>
+ ! 1. Turn off the old lock first. A port in err-disable can't be changed cleanly.
+ shutdown
+ no switchport port-security
+ no switchport port-security maximum
+ no switchport port-security violation
+ no switchport port-security mac-address sticky
+ no switchport access vlan
+ ! 2. Set the trunk's VLANs BEFORE making it a trunk, so it never comes up on VLAN 1.
+ switchport trunk native vlan <MGMT_VLAN>
+ switchport trunk allowed vlan <MGMT_VLAN>,<STUDENT_VLAN>
+ switchport mode trunk
+ switchport nonegotiate
+ ! 3. New lock. Limits are per VLAN, and "restrict" drops extra MACs and logs them.
+ !    It never shuts the port, so management can't be knocked off by a student VM.
+ !    Management VLAN: the Proxmox host only (2 = host + one spare, e.g. a NIC swap).
+ !    Student VLAN: up to 30 VMs. Raise it if a team builds more.
+ switchport port-security maximum 32
+ switchport port-security maximum 2 vlan <MGMT_VLAN>
+ switchport port-security maximum 30 vlan <STUDENT_VLAN>
+ switchport port-security violation restrict
+ switchport port-security aging time 60
+ switchport port-security aging type inactivity
+ switchport port-security
+ ! 4. It's a server, not another switch.
+ spanning-tree portfast trunk
+ spanning-tree bpduguard enable
+ no shutdown
+end
