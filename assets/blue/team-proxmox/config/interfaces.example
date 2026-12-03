@@ -4,7 +4,7 @@
 # bridge-vlan lines are new.
 #
 # On the switch port: management is untagged (native), student VMs are tagged.
-# Replace <STUDENT_VLAN> with the student VM VLAN number.
+# VLAN 35 (management) is untagged on the switch port; VLAN 15 (students) is tagged.
 
 auto lo
 iface lo inet loopback
@@ -22,7 +22,7 @@ iface vmbr0 inet static
         bridge-vlan-aware yes
         # New: only the student VLAN may leave this server tagged.
         # (The host's own management address rides untagged.)
-        bridge-vids <STUDENT_VLAN>
+        bridge-vids 15
 
 # Other bridges (for example the one to the team firewall) stay as they are.
 

@@ -1,0 +1,38 @@
+! Student switches DW-STU-SW1, SW2, SW3: the team Proxmox ports.
+!
+! Gi1/0/13 - 24 ("Infra-trunk") are ALREADY trunks:
+!   VLAN 35 = Proxmox management (10.10.35.x), native (untagged)
+!   VLAN 15 = student network (10.12.12.x, internet), tagged
+!   port security: 30 MACs in all, 1 MAC on VLAN 35
+!
+! What broke: the violation mode was the default, "shutdown". A student VM on a
+! plain (not VLAN-aware) vmbr0 sends untagged, so it lands on VLAN 35. That is a
+! second MAC on VLAN 35, and the switch shut the whole port.
+!
+! The fix keeps the 1-MAC limit but changes what happens: "restrict" drops the
+! extra MAC's traffic and logs it. The port stays up, so the Proxmox host keeps
+! working. Changing these lines does not bounce the port. Safe to paste in class.
+
+configure terminal
+interface range GigabitEthernet1/0/13 - 24
+ switchport port-security violation restrict
+ ! SW1 and SW2 only (PoE models, 2960X-24PS). SW3 (24TS) has no PoE and will
+ ! reject this line; that's fine. Servers don't take power from the switch,
+ ! and the switch was mistaking a server's card for a Cisco phone (the
+ ! "Power Device detected / PD removed" loop on SW2 Gi1/0/21 and Gi1/0/23).
+ power inline never
+end
+
+! Bring back any port the old rule shut down. List them:
+show interfaces status err-disabled
+! For each port listed with "psecure-violation" (and SW2 Gi1/0/23, which was shut by hand):
+!   configure terminal
+!   interface GigabitEthernet1/0/<N>
+!    shutdown
+!    no shutdown
+!   end
+
+! Check, then save:
+show port-security
+show port-security interface GigabitEthernet1/0/13
+copy running-config startup-config

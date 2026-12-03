@@ -34,8 +34,8 @@ Check with `pveversion`.
 
 The server's card into the student switch carries two networks:
 
-- **Management** (10.10.35.x), untagged. The Proxmox host's own address. Students never get this.
-- **Student VMs** (10.12.12.x, internet), VLAN `<STUDENT_VLAN>`, tagged. Every student VM goes here.
+- **Management** (10.10.35.x), VLAN 35, untagged (native on the switch port). The Proxmox host's own address. Students never get this.
+- **Student VMs** (10.12.12.x, internet), VLAN `15`, tagged. Every student VM goes here.
 
 The switch side is `network/devices/student-switch/`. Do the cutover in the order in its README.
 
@@ -55,12 +55,12 @@ Proxmox treats each plain bridge as a "local network" and checks the `SDN.Use` p
 |---|---|
 | `/sdn/zones/localnetwork/vmbr0` (no propagate) | put a VM card on `vmbr0` with **no** tag. On our port that is the management network. |
 | `/sdn/zones/localnetwork/vmbr0` with propagate | any tag, or no tag. Too much. |
-| `/sdn/zones/localnetwork/vmbr0/<STUDENT_VLAN>` | `vmbr0` with tag `<STUDENT_VLAN>` only. **This is the one students get.** |
+| `/sdn/zones/localnetwork/vmbr0/15` | `vmbr0` with tag `15` only. **This is the one students get.** |
 
 In the Shell (as root), with your student group's name:
 
 ```
-pveum acl modify /sdn/zones/localnetwork/vmbr0/<STUDENT_VLAN> --groups students --roles PVESDNUser --propagate 0
+pveum acl modify /sdn/zones/localnetwork/vmbr0/15 --groups students --roles PVESDNUser --propagate 0
 ```
 
 Then make sure nothing else gives them more. List every permission:
@@ -77,17 +77,17 @@ Check one student's real permissions on the bridge (should show nothing) and on 
 
 ```
 pveum user permissions <student>@pve --path /sdn/zones/localnetwork/vmbr0
-pveum user permissions <student>@pve --path /sdn/zones/localnetwork/vmbr0/<STUDENT_VLAN>
+pveum user permissions <student>@pve --path /sdn/zones/localnetwork/vmbr0/15
 ```
 
 ### 4c. Test it as a student
 
 Log in as a test student:
 
-1. Make a VM with its card on `vmbr0`, VLAN tag `<STUDENT_VLAN>`. It saves. The VM gets a 10.12.12.x address
+1. Make a VM with its card on `vmbr0`, VLAN tag `15`. It saves. The VM gets a 10.12.12.x address
    and reaches the internet.
 2. Change the card to no VLAN tag. Saving must fail with a permission error.
-3. Try the management VLAN number as the tag. Saving must fail.
+3. Try tag 35 (management). Saving must fail.
 
 If 2 or 3 saves, a broader permission is still there (go back to `pveum acl list`).
 

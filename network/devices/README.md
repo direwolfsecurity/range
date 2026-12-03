@@ -11,7 +11,7 @@ for your own.
 | [`core/`](core/) | Catalyst 3750v2-48PS (48-port layer 3 switch) | The middle of the range. Gateway for every shared network, DHCP for the city, the one cable to the outside world. |
 | [`edge-1/`](edge-1/) | Cisco 2811 + NM-16ESW (16-port switch module) | Seat row 1: firewalls 1-01 to 1-15 (192.168.101-115). |
 | [`edge-2/`](edge-2/) | Cisco 2811 + NM-16ESW | Seat row 2: firewalls 2-01 to 2-15 (192.168.201-215). |
-| [`student-switch/`](student-switch/) | Catalyst 2960 (three of them) | Team Proxmox servers: management and student VM networks. Full configs not in yet; the Proxmox port template is. |
+| [`student-switch/`](student-switch/) | Catalyst 2960 (three of them) | Team Proxmox servers: management and student VM networks. Configs as of 2026-12-03 and the Proxmox port fix. |
 
 
 ## How it fits together

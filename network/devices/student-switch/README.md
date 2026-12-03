@@ -2,58 +2,70 @@
 
 The student switches: three Catalyst 2960s. Each team's Proxmox server plugs into one of them.
 
-These used to be left out of this repo. They are part of the range now, so their configs belong here.
-**The full configs are not in yet.** Paste each switch's `show running-config` (passwords and hashes removed)
-into `SW-1.txt`, `SW-2.txt`, `SW-3.txt` when we have them.
+These used to be left out of this repo. They are part of the range now.
 
 | File | What |
 |---|---|
-| [`TRUNK-PORT.txt`](TRUNK-PORT.txt) | The port to a team Proxmox server: management untagged, student VMs tagged. |
+| [`SW-1.txt`](SW-1.txt), [`SW-2.txt`](SW-2.txt), [`SW-3.txt`](SW-3.txt) | The configs as read on 2026-12-03, before the change below. Secrets and addresses are placeholders. |
+| [`CHANGE-trunk-ports.txt`](CHANGE-trunk-ports.txt) | The fix for the Proxmox ports (paste on all three). |
 
-## Why the port is a trunk now
+| Switch | Model | PoE |
+|---|---|---|
+| DW-STU-SW1 | Catalyst 2960X-24PS-L | yes |
+| DW-STU-SW2 | Catalyst 2960X-24PS-L | yes |
+| DW-STU-SW3 | Catalyst 2960X-24TS-L | no |
 
-Before: each Proxmox port was an access port on the management network, locked with port security
-(a small MAC limit, `violation shutdown`). A student made a VM on `vmbr0`, the switch saw a new MAC address,
-and shut the port. The whole server dropped off the network, including its management page.
+## Ports (same on all three)
 
-Now: the port carries two VLANs.
-
-| VLAN | Network | On the wire | Who uses it |
+| Ports | Mode | VLANs | For |
 |---|---|---|---|
-| `<MGMT_VLAN>` | Proxmox management (10.10.35.0/24) | untagged (native) | the Proxmox host only |
-| `<STUDENT_VLAN>` | student VMs (10.12.12.0/24, internet) | tagged | student VMs, tag set on the VM's network card |
+| Gi1/0/1 | trunk | 15, 35 (native 15) | uplink |
+| Gi1/0/2 - 12 | access | 15 | student network (10.12.12.x) |
+| Gi1/0/13 - 24 | trunk ("Infra-trunk") | 35 native (untagged), 15 tagged | team Proxmox servers. Every port on this side is a Proxmox server for now. |
 
-Three locks stop a student VM from landing on the management network. Any one of them is enough; we use all three.
+| VLAN | Network | On a Proxmox port | Who uses it |
+|---|---|---|---|
+| 35 | Proxmox management (10.10.35.0/24) | untagged (native) | the Proxmox host only (port security: 1 MAC) |
+| 15 | student network (10.12.12.0/24, internet) | tagged | student VMs, tag 15 set on the VM's network card |
 
-1. **Proxmox permissions.** Students may only use `vmbr0` with the student VLAN tag. A VM card with no tag,
-   or any other tag, is refused when they save it. (See `assets/blue/team-proxmox/`, step 4.)
-2. **The Proxmox bridge.** `bridge-vids` lets only the student VLAN out of the server tagged.
-3. **The switch.** Port security allows 2 MAC addresses on the management VLAN. A third is dropped and
-   logged, and the port stays up (`violation restrict`).
+## What broke, and the fix
 
-> Why is management the untagged one? The usual rule is "native VLAN = a parked, unused VLAN" (the core does that,
-> VLAN 999). Here, management untagged means the host's address doesn't move, and the cutover can't strand the
-> server. Lock 1 is what keeps students off it. A later step can move management to a tagged VLAN too.
+The Proxmox ports were already two-VLAN trunks. The problem was the port security violation mode, left at
+the default `shutdown`. A student made a VM on `vmbr0`. The bridge was not VLAN-aware, so the VM's traffic left
+untagged and landed on VLAN 35, the management network. That was a second MAC on VLAN 35 (the limit is 1), so
+the switch shut the whole port, management included.
 
-## Cut over one server (safe order)
+Three locks now keep student VMs off VLAN 35. Any one is enough; we use all three.
 
-Do one team at a time. Work **from a machine that is not behind the port you are changing** (or the switch
-console). Have a keyboard and monitor ready for the Proxmox server, in case.
+1. **Proxmox permissions.** Students may only put a VM card on `vmbr0` with tag 15. No tag, or any other tag,
+   is refused when they save. (`assets/blue/team-proxmox/`, step 4.)
+2. **The Proxmox bridge.** `vmbr0` is VLAN-aware and only lets VLAN 15 out tagged.
+3. **The switch.** Still 1 MAC on VLAN 35, but `violation restrict`: extra MACs are dropped and logged, and the
+   port stays up.
 
-1. **Save what's there.** On the switch: `show running-config interface <PORT>` and `show vlan brief`.
-   On Proxmox (Shell): `cp /etc/network/interfaces /root/interfaces.before-trunk`.
-2. **Proxmox first.** Make `vmbr0` VLAN-aware (`assets/blue/team-proxmox/config/interfaces.example`), then
-   `ifreload -a`. The port is still an access port, so management stays up. Check the web page still loads.
-3. **Safety net on the switch** (only if no class is running, because it reboots the whole switch):
-   `reload in 10`. If you lock yourself out, the switch goes back to its saved config in 10 minutes.
-4. **Switch port.** `configure terminal`, paste the filled `TRUNK-PORT.txt` lines for that port.
-5. **Check.** From your machine, ping the Proxmox address and open its web page.
-   On the switch: `show interfaces <PORT> trunk` (native = `<MGMT_VLAN>`, allowed = both VLANs) and
-   `show port-security interface <PORT>` (status `Secure-up`).
-   Newer 2960 software (IOS 15.2+) may want `spanning-tree portfast edge trunk` instead of `spanning-tree portfast trunk`.
-6. **Keep it.** `reload cancel`, then `copy running-config startup-config`.
-7. **Test a VM.** Make a VM with its network card on `vmbr0`, VLAN tag `<STUDENT_VLAN>`. It should get a
-   10.12.12.x address and reach the internet.
+Also on SW1 and SW2: `power inline never` on the Proxmox ports. SW2 was cycling power on Gi1/0/21 and Gi1/0/23
+("Power Device detected: Cisco PD", then "PD removed", every few seconds). The switch's old Cisco phone detection
+can mistake a server's network card for a phone. Servers don't need power from the switch.
 
-**If it goes wrong:** on the switch, put the old port lines back (from step 1). On Proxmox (keyboard and monitor),
-`cp /root/interfaces.before-trunk /etc/network/interfaces` and `ifreload -a`.
+## Do the change (safe order)
+
+1. **Switches first.** On each switch (console or SSH), paste [`CHANGE-trunk-ports.txt`](CHANGE-trunk-ports.txt).
+   It only loosens what happens on a violation, so nothing goes down. Bring back err-disabled ports as the file says.
+2. **Each Proxmox server**, one at a time: make `vmbr0` VLAN-aware (`assets/blue/team-proxmox/`, step 4a).
+   Management stays untagged, so the address doesn't move. Expect a blip of a second or two.
+3. **Move any student VM already on `vmbr0` with no tag to tag 15.** With a VLAN-aware bridge, an untagged VM is
+   on the management VLAN.
+4. **Student permissions** (step 4b), then the student test (step 4c).
+
+If the Proxmox host ever loses its network after a VM got on VLAN 35 first, free the slot on the switch:
+`clear port-security dynamic interface GigabitEthernet1/0/<N>`.
+
+## Seen in the configs, not changed yet
+
+- **The switches' own address is on the student network** (`interface Vlan15`). SSH is limited by the `MGMT`
+  access list, so students can't log in, but they can reach the switch. Later: move it to VLAN 35.
+- **SW3 has no `no vstack`.** Smart Install lets anyone on the network rewrite a switch's config with no password
+  (CVE-2018-0171). Add `no vstack` (SW1 and SW2 have it).
+- **Time.** Only SW2 has an NTP server (`pool.ntp.org`), and SW3's clock says 2002. Logs from the three can't be
+  lined up. Point all three at one time source.
+- **Spanning tree mode differs:** SW3 runs `rapid-pvst`, SW1 and SW2 run `pvst`. It works, but pick one.
