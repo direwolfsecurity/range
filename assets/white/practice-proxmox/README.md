@@ -12,7 +12,7 @@ The real addresses of the practice servers are in the private inventory, not her
 |---|---|---|
 | 1 | Install Proxmox VE 8.0 or newer (we use 9.x) | by hand |
 | 2 | `setup.sh`: pool, private bridges, ForgeRange's user, role and token | written, tested on a test machine only |
-| 3 | Lab templates (Kali and an Ubuntu target) | next PR |
+| 3 | `build-templates.sh`: lab templates (Kali and an Ubuntu target) | written, tested on a test machine only |
 | 4 | Add the server in ForgeRange | when ForgeRange's Practice runtime is ready |
 
 ## What `setup.sh` makes
@@ -80,9 +80,61 @@ In the web page:
 - Datacenter → **Permissions**: the lines for `forgerange@pve` on `/pool/practice`, `/storage/local-lvm`,
   `/nodes/<this server>` and `/sdn/zones/localnetwork/vmbr10xx`. Nothing on `/`.
 
+## Build the lab templates
+
+After `setup.sh --go`, on the same server (it needs internet while it runs, about 30 minutes):
+
+```
+bash build-templates.sh          # test mode
+bash build-templates.sh --go
+```
+
+| VM id | Name | What | Size |
+|---|---|---|---|
+| 9001 | `practice-kali` | Kali (newest QEMU image from kali.org), Xfce desktop, logs in as `kali` by itself, no screen lock, `rockyou.txt` unpacked in `/usr/share/wordlists` | 3 GB RAM, 2 cores |
+| 9002 | `practice-target` | Ubuntu 24.04 server: SSH on with password logins allowed, nftables, no lab users | 1 GB RAM, 1 core, 8 GB disk |
+
+Both are templates in the `practice` pool, with the QEMU guest agent and a cloud-init drive (ForgeRange gives
+each clone its address through it). No lab user, password or flag is baked in: ForgeRange adds those to each clone
+after it boots, from the lab's settings. Downloads are checked against the publisher's SHA-256 list and kept in
+`/var/lib/vz/practice-build` for the next run.
+
+`--only kali` or `--only target` builds one. `--replace` rebuilds one (it only deletes a VM that is in the
+`practice` pool). Other ids: `--kali-id N`, `--target-id N`.
+
+Run it on each practice server. (Or build on one, back both templates up to the Proxmox Backup Server, and restore
+them on the others with the same ids.)
+
+### Try a lab by hand (before ForgeRange does it)
+
+This is the first real test. It does by hand what ForgeRange will do: two linked clones on one private bridge.
+
+```
+qm clone 9002 9102 --name test-target --pool practice
+qm set 9102 --net0 virtio,bridge=vmbr1001 --ipconfig0 ip=10.13.13.50/24
+qm clone 9001 9101 --name test-kali --pool practice
+qm set 9101 --net0 virtio,bridge=vmbr1001 --ipconfig0 ip=10.13.13.10/24
+qm start 9102; qm start 9101
+```
+
+Wait a minute, then check:
+
+- `qm agent 9102 ping` and `qm agent 9101 ping` return nothing (no error): the guest agent works.
+- `qm guest cmd 9101 network-get-interfaces` shows `10.13.13.10` on Kali.
+- In the web page, open VM 9101 → **Console**: the Kali desktop is there, already logged in.
+- In a Kali terminal: `nmap -sT 10.13.13.50` shows `22/tcp open ssh`, and `ping -c1 1.1.1.1` fails (no way out).
+- Note how long each one took to boot. That is the number the HDDs decide.
+
+Clean up:
+
+```
+qm stop 9101; qm stop 9102; qm destroy 9101; qm destroy 9102
+```
+
 ## Undo
 
-In the Shell, as root (the pool must be empty first; remove any lab VMs and templates from it):
+In the Shell, as root (the pool must be empty first; remove any lab VMs and templates from it, for example
+`qm destroy 9001` and `qm destroy 9002`):
 
 ```
 pveum user delete forgerange@pve
