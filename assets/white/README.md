@@ -16,6 +16,8 @@ Expected here:
   the seat Firepowers from playbooks, by device, seat or team; uses Oxidized's device list and logins.
   Tested on a test machine only.
 - Monitoring and exercise-control tools
+- Practice lab servers (`practice-proxmox\`): gets each Proxmox server that runs ForgeRange Practice labs ready
+  (pool, private lab bridges, ForgeRange's user and token). Tested on a test machine only.
 - Grey core check (`core-check\`): a status board run from the Kali desktop that checks every core grey asset from the outside.
 
 No asset list has been agreed yet.
