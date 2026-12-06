@@ -49,7 +49,7 @@ That is **test mode**: it shows what it would do and changes nothing. Read it, t
 bash setup.sh --go
 ```
 
-At the end it shows the token **once**: a line called `value`. Copy it straight into ForgeRange's admin page
+At the end it shows the token's secret **once**, alone on its own line. Copy just that line straight into ForgeRange's admin page
 (Admin → Proxmox nodes) with the server's address and the token id `forgerange@pve!practice`.
 Do not save it in a file, put it on a VM, paste it in a chat or commit it.
 If you lose it, make a new one (the old one stops working):
