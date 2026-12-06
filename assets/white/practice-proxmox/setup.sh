@@ -195,12 +195,23 @@ if token_exists && (( ! NEW_TOKEN )); then
 else
     if (( GO )); then
         echo
+        # --privsep 0: the token has exactly the user's permissions above, no more.
+        # JSON output, so the secret can be shown alone on its line (the table
+        # output has border characters that get copied with it).
+        out="$(pveum user token add "$PVE_USER" "$TOKEN_NAME" --privsep 0 --comment "ForgeRange practice labs" --output-format json)"
+        secret="$(printf '%s' "$out" | grep -o '"value": *"[^"]*"' | cut -d'"' -f4)"
+        if [[ -z "$secret" ]]; then
+            echo "   Could not read the secret from pveum's answer. Make a new one: bash setup.sh --go --new-token" >&2
+            exit 1
+        fi
+        echo
         echo "   ForgeRange's token for $NODE. It is shown ONLY NOW."
-        echo "   Copy the 'value' line into ForgeRange (Admin -> Proxmox nodes)."
+        echo "   In ForgeRange (Admin -> Proxmox -> Add node): username $PVE_USER!$TOKEN_NAME,"
+        echo "   password = the line below (select just that line)."
         echo "   Do not save it in a file, put it on a VM, paste it in a chat or commit it."
         echo
-        # --privsep 0: the token has exactly the user's permissions above, no more.
-        pveum user token add "$PVE_USER" "$TOKEN_NAME" --privsep 0 --comment "ForgeRange practice labs"
+        echo "$secret"
+        echo
     else
         printf '   would run: pveum user token add %s %s --privsep 0 (and show the secret once)\n' "$PVE_USER" "$TOKEN_NAME"
     fi
