@@ -1,0 +1,965 @@
+{
+  "version": 8,
+  "name": "Historical (OpenHistoricalMap)",
+  "metadata": {
+    "dw:year": 1850,
+    "dw:about": "Layers marked dw:date-filter show only features that existed in dw:year. Their filter starts with ['all', start test, end test, ...]; install.sh and the /ohm/ page change the year in those two tests."
+  },
+  "center": [
+    -76.3055,
+    40.0379
+  ],
+  "zoom": 13,
+  "sources": {
+    "ohm": {
+      "type": "vector",
+      "url": "mbtiles://{ohm}"
+    },
+    "openmaptiles": {
+      "type": "vector",
+      "url": "mbtiles://{openmaptiles}"
+    }
+  },
+  "glyphs": "{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#efe6d2"
+      }
+    },
+    {
+      "id": "sea",
+      "type": "fill",
+      "source": "openmaptiles",
+      "source-layer": "water",
+      "filter": [
+        "==",
+        [
+          "get",
+          "class"
+        ],
+        "ocean"
+      ],
+      "paint": {
+        "fill-color": "#b9cfc9"
+      }
+    },
+    {
+      "id": "landuse-green",
+      "type": "fill",
+      "source": "ohm",
+      "source-layer": "landuse",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "in",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "literal",
+            [
+              "wood",
+              "forest",
+              "scrub",
+              "park",
+              "garden",
+              "grass",
+              "meadow",
+              "common",
+              "heath",
+              "grassland",
+              "recreation_ground"
+            ]
+          ]
+        ]
+      ],
+      "paint": {
+        "fill-color": "#c8d7a3",
+        "fill-opacity": 0.8
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "landuse-cemetery",
+      "type": "fill",
+      "source": "ohm",
+      "source-layer": "landuse",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "in",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "literal",
+            [
+              "cemetery",
+              "grave_yard"
+            ]
+          ]
+        ]
+      ],
+      "paint": {
+        "fill-color": "#cbd3b2",
+        "fill-outline-color": "#8a8f72"
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "landuse-built",
+      "type": "fill",
+      "source": "ohm",
+      "source-layer": "landuse",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "in",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "literal",
+            [
+              "residential",
+              "commercial",
+              "industrial",
+              "retail",
+              "railway"
+            ]
+          ]
+        ]
+      ],
+      "paint": {
+        "fill-color": "#e6d9bf",
+        "fill-opacity": 0.7
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "ohm",
+      "source-layer": "water",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ]
+      ],
+      "paint": {
+        "fill-color": "#a9c6c8",
+        "fill-outline-color": "#7d9ea0"
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "waterway",
+      "type": "line",
+      "source": "ohm",
+      "source-layer": "waterway",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ]
+      ],
+      "paint": {
+        "line-color": "#7d9ea0",
+        "line-width": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          8,
+          0.8,
+          14,
+          [
+            "match",
+            [
+              "get",
+              "class"
+            ],
+            [
+              "river",
+              "canal"
+            ],
+            4,
+            1.5
+          ]
+        ]
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "historic-area",
+      "type": "fill",
+      "source": "ohm",
+      "source-layer": "historic",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ]
+      ],
+      "paint": {
+        "fill-color": "#dcc49c",
+        "fill-opacity": 0.6,
+        "fill-outline-color": "#8b6a43"
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "building",
+      "type": "fill",
+      "source": "ohm",
+      "source-layer": "building",
+      "minzoom": 13,
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ]
+      ],
+      "paint": {
+        "fill-color": "#cdbb9c",
+        "fill-outline-color": "#9c8664"
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "boundary",
+      "type": "line",
+      "source": "ohm",
+      "source-layer": "boundary",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ]
+      ],
+      "paint": {
+        "line-color": "#8b5e83",
+        "line-dasharray": [
+          4,
+          2
+        ],
+        "line-width": [
+          "match",
+          [
+            "get",
+            "admin_level"
+          ],
+          [
+            2
+          ],
+          2.2,
+          [
+            3,
+            4
+          ],
+          1.6,
+          1.0
+        ],
+        "line-opacity": 0.8
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "road-minor",
+      "type": "line",
+      "source": "ohm",
+      "source-layer": "transportation",
+      "minzoom": 11,
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "==",
+          [
+            "get",
+            "kind"
+          ],
+          "highway"
+        ],
+        [
+          "!",
+          [
+            "in",
+            [
+              "get",
+              "class"
+            ],
+            [
+              "literal",
+              [
+                "motorway",
+                "trunk",
+                "primary",
+                "secondary",
+                "tertiary"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#3b2f25",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.5
+          ],
+          [
+            "zoom"
+          ],
+          11,
+          0.4,
+          16,
+          3
+        ]
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "road-major",
+      "type": "line",
+      "source": "ohm",
+      "source-layer": "transportation",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "in",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "literal",
+            [
+              "motorway",
+              "trunk",
+              "primary",
+              "secondary",
+              "tertiary"
+            ]
+          ]
+        ]
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#3b2f25",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.5
+          ],
+          [
+            "zoom"
+          ],
+          6,
+          0.6,
+          16,
+          7
+        ]
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "railway",
+      "type": "line",
+      "source": "ohm",
+      "source-layer": "transportation",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "==",
+          [
+            "get",
+            "kind"
+          ],
+          "railway"
+        ]
+      ],
+      "paint": {
+        "line-color": "#1f1a15",
+        "line-width": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          6,
+          0.8,
+          16,
+          3
+        ],
+        "line-dasharray": [
+          3,
+          1.5
+        ]
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "historic-line",
+      "type": "line",
+      "source": "ohm",
+      "source-layer": "historic",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "in",
+          [
+            "geometry-type"
+          ],
+          [
+            "literal",
+            [
+              "LineString",
+              "MultiLineString"
+            ]
+          ]
+        ]
+      ],
+      "paint": {
+        "line-color": "#8b5a2b",
+        "line-width": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          10,
+          1.5,
+          16,
+          5
+        ]
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "road-name",
+      "type": "symbol",
+      "source": "ohm",
+      "source-layer": "transportation",
+      "minzoom": 13,
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "has",
+          "name"
+        ],
+        [
+          "==",
+          [
+            "get",
+            "kind"
+          ],
+          "highway"
+        ]
+      ],
+      "layout": {
+        "symbol-placement": "line",
+        "text-field": [
+          "get",
+          "name"
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": 11
+      },
+      "paint": {
+        "text-color": "#3b2f25",
+        "text-halo-color": "#efe6d2",
+        "text-halo-width": 1.5
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "historic-name",
+      "type": "symbol",
+      "source": "ohm",
+      "source-layer": "label",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "==",
+          [
+            "get",
+            "kind"
+          ],
+          "historic"
+        ]
+      ],
+      "layout": {
+        "text-field": [
+          "get",
+          "name"
+        ],
+        "text-font": [
+          "Noto Sans Italic"
+        ],
+        "text-size": 12
+      },
+      "paint": {
+        "text-color": "#6b4423",
+        "text-halo-color": "#efe6d2",
+        "text-halo-width": 1.5
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    },
+    {
+      "id": "place-name",
+      "type": "symbol",
+      "source": "ohm",
+      "source-layer": "label",
+      "filter": [
+        "all",
+        [
+          "<=",
+          [
+            "coalesce",
+            [
+              "get",
+              "start_year"
+            ],
+            -100000
+          ],
+          1850
+        ],
+        [
+          ">",
+          [
+            "coalesce",
+            [
+              "get",
+              "end_year"
+            ],
+            100000
+          ],
+          1850
+        ],
+        [
+          "==",
+          [
+            "get",
+            "kind"
+          ],
+          "place"
+        ]
+      ],
+      "layout": {
+        "text-field": [
+          "get",
+          "name"
+        ],
+        "text-font": [
+          "Noto Sans Bold"
+        ],
+        "text-size": [
+          "match",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "country"
+          ],
+          16,
+          [
+            "state",
+            "city"
+          ],
+          15,
+          [
+            "town"
+          ],
+          13,
+          11
+        ],
+        "text-transform": "uppercase",
+        "text-letter-spacing": 0.08
+      },
+      "paint": {
+        "text-color": "#2b211a",
+        "text-halo-color": "#efe6d2",
+        "text-halo-width": 2
+      },
+      "metadata": {
+        "dw:date-filter": true
+      }
+    }
+  ]
+}

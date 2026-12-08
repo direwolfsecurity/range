@@ -26,6 +26,8 @@ so Debian and other Ubuntu releases do not work. `install.sh` checks this first.
   Every map page must show this credit. The tiles are **not** republished here. `install.sh` fetches the data from source.
 - Tile schema and styles © [OpenMapTiles](https://openmaptiles.org/) (CC BY 4.0 design, BSD 3-Clause code). Credit "© OpenMapTiles".
 - Fonts: Noto Sans, Metropolis, Open Sans (SIL Open Font License). Fetched from `openmaptiles/fonts`.
+- Historical map data (optional, see "Historical map"): [OpenHistoricalMap](https://www.openhistoricalmap.org/copyright),
+  CC0 (public domain). No credit is required, but the map shows one anyway.
 - Planetiler: Apache 2.0. TileServer GL: BSD 2-Clause.
 - This folder: scripts under GPL-3.0, this guide under CC BY-SA 4.0. Dire Wolf Security.
 
@@ -38,6 +40,10 @@ The attribution text the server sends with every style is set in `maps.conf` (`A
 | `maps.conf` | All settings: address, disks, versions, area, zoom, styles. Change things here. |
 | `install.sh` | Runs inside the VM. Test mode by default, acts with `--go`. Safe to run again at any time. |
 | `tools/make-styles.py` | Points the styles at the local tiles, sprites and fonts, then checks nothing points at the internet. |
+| `ohm/ohm.yml` | Planetiler schema: turns the OpenHistoricalMap planet into `ohm.mbtiles`, keeping each feature's years. |
+| `ohm/ohm.spec.yml` | Test cases for the schema. `install.sh` runs them before every OHM build. |
+| `ohm/style.json` | The `ohm-historical` style (parchment look). Edit it in Maputnik if you like. |
+| `ohm/index.html` | The year-slider page, served at `/ohm/`. |
 | `proxmox/create-vm.sh` | Runs on the Proxmox host. Creates the VM, later moves it to GREY and shrinks it. |
 
 ## Sizes and time
@@ -329,6 +335,56 @@ The first time a tile is drawn it takes up to a second. After that nginx serves 
 When the grey DNS and CA are built, point `tile.openstreetmap.org` at 172.16.11.60. The short path is already the same
 layout as the real OpenStreetMap tile server, so ordinary Leaflet pages and apps will work with no change.
 They use HTTPS, so this needs a certificate from the range CA (grey asset #5) and an HTTPS server block in nginx.
+
+## Historical map (OpenHistoricalMap)
+
+Optional. A second map that shows a place **as it was in any year**, from 4000 BC to today: streets that were
+built and torn down, railways, buildings, county and country borders. The data comes from
+[OpenHistoricalMap](https://www.openhistoricalmap.org) (OHM), a sister project of OpenStreetMap where every feature
+has a `start_date` and an `end_date`. It is CC0 (public domain), so anything made from it can be used or sold freely.
+
+It needs no new software: the same Planetiler builds it with its own schema (`ohm/ohm.yml`), and TileServer GL serves
+it as a second data source. The OHM planet is small next to the OSM planet, so the build takes minutes.
+
+### Turn it on
+
+In `maps.conf` set `OHM="yes"`, then, with the VM on the internet (like an update):
+
+```
+sudo bash install.sh --step ohm            # test mode: shows what it would do
+sudo bash install.sh --step ohm --go
+```
+
+It checks the schema against its test cases, downloads the newest OHM planet file, builds `/srv/maps/data/ohm.mbtiles`,
+adds the `ohm-historical` style and the `/ohm/` page, and restarts the server. `sudo bash install.sh --check` then
+tests the historical map too. On a new VM, `OHM="yes"` before the first `--go` builds it along with everything else.
+
+To update it later (OHM changes daily; once a term is plenty): `sudo bash install.sh --step ohm --rebuild-tiles --go`.
+
+If it cannot find a planet file, pick one at <https://planet.openhistoricalmap.org/> (files named
+`planet/planet-YYMMDD_0000.osm.pbf`) and set `OHM_PLANET_URL` in `maps.conf`.
+
+### Using it
+
+| What | URL |
+|---|---|
+| Year-slider page | `http://172.16.11.60/ohm/` (link to a year: `/ohm/#year=1850&map=14/40.0379/-76.3055`) |
+| Style for MapLibre (vector) | `http://172.16.11.60/styles/ohm-historical/style.json` |
+| PNG tiles (Leaflet, QGIS) | `http://172.16.11.60/styles/ohm-historical/{z}/{x}/{y}.png`, showing the year `OHM_YEAR` in `maps.conf` |
+| Vector tiles | `http://172.16.11.60/data/ohm/{z}/{x}/{y}.pbf` |
+
+The vector tiles have the layers `water`, `waterway`, `landuse`, `building`, `transportation`, `boundary`, `historic`
+and `label`. Every feature carries `start_year` and `end_year` as numbers, plus the original `start_date` and
+`end_date` text. A feature exists in year Y when `start_year <= Y < end_year`; a missing start means "since always",
+a missing end means "still there". Years are astronomical, as OHM writes them: 0 is 1 BC, -430 is 431 BC.
+Seas come from the OpenStreetMap tiles, because OHM does not map coastlines.
+
+In `ohm/style.json`, every layer with `"metadata": {"dw:date-filter": true}` has a filter that starts
+`["all", start test, end test, ...]`. `make-styles.py` writes `OHM_YEAR` into those two tests; the `/ohm/` page
+changes them as the slider moves. Keep that shape if you edit the style.
+
+OHM is mapped by volunteers. Some places are mapped through many years, others not at all. Students can add to it
+at openhistoricalmap.org, for example by tracing the county's old georeferenced maps, and the next rebuild shows their work.
 
 ## Updating the map
 

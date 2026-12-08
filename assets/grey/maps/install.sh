@@ -13,7 +13,8 @@
 #   sudo bash install.sh --go                do every step that is not done yet (AREA in maps.conf)
 #   sudo bash install.sh                     test mode: settings, pre-flight, plan
 #   sudo bash install.sh --check             status and live tests
-#   sudo bash install.sh --step NAME --go    run one step again (disks packages programs assets tiles config service)
+#   sudo bash install.sh --step NAME --go    run one step again (disks packages programs assets tiles ohm config service)
+#   sudo bash install.sh --step ohm --go     build or update the OpenHistoricalMap layer (OHM="yes" in maps.conf)
 #   sudo bash install.sh --grey --go         write the GREY static address (takes effect at next boot)
 #   sudo bash install.sh --drop-build-disk --go   unmount /build before you delete that disk
 #
@@ -33,7 +34,7 @@ STATE_DIR="/var/lib/direwolf-maps"
 BACKUP_DIR="/var/backups/direwolf-maps"
 SERVICE="direwolf-tileserver"
 BUILDER="direwolf-planetiler"
-ALL_STEPS=(disks packages programs assets tiles config service)
+ALL_STEPS=(disks packages programs assets tiles ohm config service)
 
 GO=0; CHECK=0; FORCE=0; GREY=0; FORMAT=0; DROP_BUILD=0; REBUILD=0; ONLY_STEP=""; AREA_ARG=""
 
@@ -64,6 +65,8 @@ source "$CONF"
 : "${TEST_PLACE:=Monaco}" "${TEST_LAT:=43.7384}" "${TEST_LON:=7.4246}"
 : "${PLANETILER_VERSION:=0.10.2}" "${PLANETILER_SHA256:=}" "${TILESERVER_VERSION:=5.6.0}"
 : "${NODE_VERSION:=22.23.5}" "${NODE_SHA256:=}" "${APP_DIR:=/opt/direwolf-maps}" "${RUN_USER:=dwmaps}"
+: "${OHM:=no}" "${OHM_PLANET_URL:=}" "${OHM_PLANET_BASE:=https://planet.openhistoricalmap.org/planet}"
+: "${OHM_TILES_FILE:=ohm.mbtiles}" "${OHM_MAXZOOM:=14}" "${OHM_YEAR:=1850}" "${OHM_ATTRIBUTION:=OpenHistoricalMap (CC0)}"
 [ -n "$AREA_ARG" ] && AREA="$AREA_ARG"
 
 NODE_DIR="$APP_DIR/node"
@@ -74,6 +77,8 @@ JAR="$APP_DIR/planetiler-$PLANETILER_VERSION.jar"
 WORK="$BUILD_DIR/planetiler"          # Planetiler's working folder: downloads, scratch, output
 BUILD_LOG="$WORK/planetiler.log"
 RESULT="$STATE_DIR/planetiler.result"  # written by systemd when Planetiler stops
+OHM_WORK="$BUILD_DIR/ohm"             # OpenHistoricalMap download and build (a few GB at most)
+OHM_LOG="$OHM_WORK/planetiler-ohm.log"
 
 # ---------------------------------------------------------------- helpers
 c_ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }
@@ -503,15 +508,115 @@ EOF
   finish_build
 }
 
+# ---------------------------------------------------------------- OpenHistoricalMap
+# The newest OHM planet file. OHM has no "latest" link: files are named
+# planet-YYMMDD_0000.osm.pbf, and not every day has one, so try each day back.
+ohm_latest_url() {
+  local i url
+  for i in $(seq 0 21); do
+    url="$OHM_PLANET_BASE/planet-$(date -u -d "$i days ago" +%y%m%d)_0000.osm.pbf"
+    if curl -fsI -m 20 -A "direwolf-maps" -o /dev/null "$url"; then echo "$url"; return 0; fi
+  done
+  return 1
+}
+
+step_ohm() {
+  say "Step ohm: OpenHistoricalMap tiles (map of any year), $OHM_TILES_FILE"
+  if [ "$OHM" != "yes" ]; then
+    echo "  Skipped: OHM=\"$OHM\" in maps.conf. Set OHM=\"yes\" to add the historical map."
+    return 0
+  fi
+  local out="$MAPS_DIR/data/$OHM_TILES_FILE" pbf="$OHM_WORK/ohm-planet.osm.pbf" url heap
+  if [ -s "$out" ] && [ "$REBUILD" -eq 0 ]; then
+    c_ok "$out exists ($(du -h "$out" | cut -f1), from $(cat "$STATE_DIR/ohm.source" 2>/dev/null || echo "?")). Use --rebuild-tiles to build it again from a newer planet file."
+    done_mark ohm; return 0
+  fi
+  if builder_running; then
+    c_bad "The OpenStreetMap build (Planetiler) is running. Build OHM after it finishes."; exit 1
+  fi
+  if [ "$(free_gb "$BUILD_DIR")" -lt 15 ]; then
+    c_bad "Only $(free_gb "$BUILD_DIR") GB free at $BUILD_DIR. The OHM build needs about 15 GB."; exit 1
+  fi
+
+  # 1. Check the schema against its own test cases (offline, seconds)
+  run mkdir -p "$OHM_WORK/tmp"
+  run cp "$HERE/ohm/ohm.yml" "$HERE/ohm/ohm.spec.yml" "$OHM_WORK/"
+  run chown -R "$RUN_USER:$RUN_USER" "$OHM_WORK"
+  echo "  checking the OHM schema against its test cases"
+  if [ "$GO" -eq 1 ]; then
+    if ! runuser -u "$RUN_USER" -- /usr/bin/java -jar "$JAR" verify "$OHM_WORK/ohm.yml" > "$OHM_WORK/verify.log" 2>&1; then
+      c_bad "The OHM schema failed its tests:"; clean_line < "$OHM_WORK/verify.log" | tail -n 20 | sed 's/^/    /'; exit 1
+    fi
+    c_ok "schema tests pass ($(grep -ao '[0-9]* passed' "$OHM_WORK/verify.log" | tail -1))"
+  else echo "  WOULD RUN: java -jar $JAR verify $OHM_WORK/ohm.yml"; fi
+
+  # 2. Download the planet file
+  url="$OHM_PLANET_URL"
+  if [ -z "$url" ]; then
+    if [ "$GO" -eq 1 ]; then
+      echo "  finding the newest OHM planet file"
+      url="$(ohm_latest_url)" || { c_bad "No OHM planet file found in the last 3 weeks at $OHM_PLANET_BASE."
+        echo "  Pick one at https://planet.openhistoricalmap.org/ and set OHM_PLANET_URL in maps.conf."; exit 1; }
+    else url="(newest at $OHM_PLANET_BASE)"; fi
+  fi
+  echo "  $url"
+  if [ -s "$pbf" ] && [ "$(cat "$OHM_WORK/ohm-planet.source" 2>/dev/null)" = "$url" ]; then
+    c_ok "already downloaded"
+  else
+    run curl -fL --retry 3 --progress-bar -A "direwolf-maps" -o "$pbf.part" "$url"
+    run mv "$pbf.part" "$pbf"
+    [ "$GO" -eq 1 ] && echo "$url" > "$OHM_WORK/ohm-planet.source"
+    run chown "$RUN_USER:$RUN_USER" "$pbf"
+  fi
+
+  # 3. Build. Small next to the OSM planet: run it here and wait.
+  heap="$(( $(ram_gb) / 2 > 16 ? 16 : ($(ram_gb) / 2 < 2 ? 2 : $(ram_gb) / 2) ))g"
+  echo "  building $OHM_TILES_FILE (heap $heap; usually minutes). Log: $OHM_LOG"
+  if [ "$GO" -eq 1 ]; then
+    if ! runuser -u "$RUN_USER" -- /usr/bin/java -Xmx"$heap" -jar "$JAR" generate-custom \
+           --schema="$OHM_WORK/ohm.yml" --osm_path="$pbf" --output="$OHM_WORK/$OHM_TILES_FILE" \
+           --tmpdir="$OHM_WORK/tmp" --maxzoom="$OHM_MAXZOOM" --bounds=world --force > "$OHM_LOG" 2>&1; then
+      c_bad "The OHM build failed. Last lines of its log:"; tail -n 30 "$OHM_LOG" | clean_line | sed 's/^/    /'; exit 1
+    fi
+    mkdir -p "$MAPS_DIR/data"
+    [ -f "$out" ] && mv -f "$out" "$out.previous"
+    mv "$OHM_WORK/$OHM_TILES_FILE" "$out"
+    chown "$RUN_USER:$RUN_USER" "$MAPS_DIR/data" "$out"
+    cp "$OHM_LOG" "$MAPS_DIR/data/planetiler-ohm-$(date +%Y%m%d-%H%M).log"
+    mkdir -p "$STATE_DIR"; echo "$url" > "$STATE_DIR/ohm.source"
+    rm -rf "$OHM_WORK/tmp"
+    c_ok "built $out ($(du -h "$out" | cut -f1))"
+  else
+    echo "  WOULD RUN: java -jar $JAR generate-custom --schema=$OHM_WORK/ohm.yml --osm_path=$pbf --output=$OHM_WORK/$OHM_TILES_FILE"
+  fi
+
+  # 4. A server that is already set up: add the style and the /ohm/ page, then restart
+  # (step service rewrites nginx for the /ohm/ page, restarts both and waits for the server)
+  if [ -f "/etc/systemd/system/$SERVICE.service" ]; then
+    echo "  New historical tiles: clearing the nginx tile cache"
+    run find "$MAPS_DIR/cache" -mindepth 1 -delete
+    step_config
+    step_service
+  fi
+  done_mark ohm
+}
+
 step_config() {
   say "Step config: offline styles, fonts, sprites and TileServer GL config"
-  local names=() entry
+  local names=() entry ohm_args=()
   for entry in "${STYLES[@]}"; do names+=(--style "${entry%%|*}"); done
+  # The historical style is added only once its tiles exist (step ohm)
+  [ "$OHM" = "yes" ] && ohm_args=(--ohm-tiles "$OHM_TILES_FILE" --ohm-style "$HERE/ohm/style.json"
+                                  --ohm-year "$OHM_YEAR" --ohm-attribution "$OHM_ATTRIBUTION")
   if [ "$GO" -eq 1 ]; then
     python3 -I "$HERE/tools/make-styles.py" --src "$MAPS_DIR/src" --fonts "$MAPS_DIR/src/fonts" \
-      --out "$MAPS_DIR" "${names[@]}" --tiles "$TILES_FILE" --attribution "$ATTRIBUTION"
+      --out "$MAPS_DIR" "${names[@]}" --tiles "$TILES_FILE" --attribution "$ATTRIBUTION" "${ohm_args[@]}"
   else
-    echo "  WOULD RUN: python3 tools/make-styles.py --src $MAPS_DIR/src --fonts $MAPS_DIR/src/fonts --out $MAPS_DIR ${names[*]}"
+    echo "  WOULD RUN: python3 tools/make-styles.py --src $MAPS_DIR/src --fonts $MAPS_DIR/src/fonts --out $MAPS_DIR ${names[*]} ${ohm_args[*]}"
+  fi
+  # The year-slider page for the historical map, at /ohm/
+  if [ "$OHM" = "yes" ]; then
+    run install -D -m 644 "$HERE/ohm/index.html" "$MAPS_DIR/www/ohm/index.html"
   fi
   done_mark config
 }
@@ -575,6 +680,12 @@ $ipv6_listen
         proxy_cache_valid 200 30d;
         proxy_cache_lock on;
         add_header X-Cache \$upstream_cache_status;
+    }
+
+    # OpenHistoricalMap year-slider page (static file, written by the config step)
+    location /ohm/ {
+        alias $MAPS_DIR/www/ohm/;
+        index index.html;
     }
 
     # Everything else: TileServer GL (viewer, styles, vector data, fonts, raster tiles)
@@ -705,6 +816,13 @@ check() {
   done
   code="$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1/fonts/Noto%20Sans%20Regular/0-255.pbf' || true)"
   [ "$code" = "200" ] && c_ok "font Noto Sans Regular" || c_bad "font Noto Sans Regular returned '$code'"
+  if [ "$OHM" = "yes" ]; then
+    for f in "/data/ohm.json" "/styles/ohm-historical/style.json" "/styles/ohm-historical/0/0/0.png" "/ohm/" "/maplibre-gl.js"; do
+      code="$(curl -s -o "$t/tile" -w '%{http_code}' "http://127.0.0.1$f" || true)"
+      if [ "$code" = "200" ] && [ -s "$t/tile" ]; then c_ok "historical: $f"
+      else c_bad "historical: $f returned '$code' (run: sudo bash install.sh --step ohm --go)"; fi
+    done
+  fi
   rm -rf "$t"
   echo
   echo "  $TEST_PLACE tile used above: z$z x$x y$y."
@@ -736,9 +854,9 @@ if [ "$PREFLIGHT_PROBLEMS" -ne 0 ] && [ "$FORCE" -eq 0 ] && [ "$GO" -eq 1 ] && !
   echo; c_bad "Pre-flight found problems (above). Fix them, or add --force to try anyway."; exit 1
 fi
 
-for s in packages programs assets tiles config service; do
-  # programs and tiles check themselves every time (versions, area, a running build)
-  if is_done "$s" && [ "$s" != "programs" ] && [ "$s" != "tiles" ]; then
+for s in packages programs assets tiles ohm config service; do
+  # programs, tiles and ohm check themselves every time (versions, area, a running build, OHM on/off)
+  if is_done "$s" && [ "$s" != "programs" ] && [ "$s" != "tiles" ] && [ "$s" != "ohm" ]; then
     say "Step $s: already done ($(cat "$STATE_DIR/$s.done"))"; continue
   fi
   "step_$s"

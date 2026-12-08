@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<!--
+  Dire Wolf Security - OpenHistoricalMap year viewer. Served at /ohm/ by the map server.
+  Works offline: MapLibre comes from TileServer GL itself (/maplibre-gl.js), the style,
+  tiles and fonts from this server. Move the slider to see the map in that year.
+  Link to a year and place: /ohm/#year=1850&map=14/40.0379/-76.3055
+  License: GPL-3.0. Map data: OpenHistoricalMap (CC0).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Historical map</title>
+<link rel="stylesheet" href="/maplibre-gl.css">
+<script src="/maplibre-gl.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  #panel { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: min(720px, 92vw);
+           background: rgba(250, 245, 233, .95); border: 1px solid #8b6a43; border-radius: 8px;
+           padding: 10px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.25); color: #2b211a; }
+  #row { display: flex; align-items: center; gap: 10px; }
+  #year-label { font-size: 26px; font-weight: 700; min-width: 140px; text-align: center; font-variant-numeric: tabular-nums; }
+  #slider { flex: 1; accent-color: #8b5a2b; }
+  #year-input { width: 80px; font-size: 15px; }
+  #places { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+  #places button { background: #efe6d2; border: 1px solid #8b6a43; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+  #places button:hover { background: #e3d3b2; }
+  #note { font-size: 12px; color: #5b4a3a; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <div id="row">
+    <button id="back" title="One year earlier">&#9664;</button>
+    <div id="year-label"></div>
+    <button id="fwd" title="One year later">&#9654;</button>
+    <input id="slider" type="range" min="-4000" max="2026" step="1" aria-label="Year">
+    <input id="year-input" type="number" min="-4000" max="2100" aria-label="Year (negative = BC)">
+  </div>
+  <div id="places">
+    <button data-year="1850" data-map="14/40.0379/-76.3055">Lancaster, 1850</button>
+    <button data-year="1950" data-map="13/40.0379/-76.3055">Lancaster, 1950</button>
+    <button data-year="-430" data-map="13/37.9715/23.7267">Athens, 431 BC</button>
+    <button data-year="117" data-map="5/41.9/12.5">Rome, AD 117</button>
+    <button data-year="1914" data-map="4/48/15">Europe, 1914</button>
+  </div>
+  <div id="note">Negative years are BC, as OpenHistoricalMap writes them (-0430 = 431 BC). Data: OpenHistoricalMap (CC0) &middot; seas &copy; OpenMapTiles &copy; OpenStreetMap contributors.</div>
+</div>
+<script>
+const STYLE_URL = '/styles/ohm-historical/style.json';
+const slider = document.getElementById('slider');
+const yearInput = document.getElementById('year-input');
+const label = document.getElementById('year-label');
+slider.max = new Date().getFullYear();
+
+// Astronomical year (OHM tag) to words: 0 = 1 BC, -430 = 431 BC.
+function yearWords(y) { return y <= 0 ? (1 - y) + ' BC' : (y < 1000 ? 'AD ' + y : String(y)); }
+
+function readHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  return { year: parseInt(h.get('year') || '', 10), map: h.get('map') };
+}
+let { year, map: mapHash } = readHash();
+if (!Number.isFinite(year)) year = 1850;
+
+const start = (mapHash || '13/40.0379/-76.3055').split('/').map(Number);
+const map = new maplibregl.Map({ container: 'map', style: STYLE_URL, zoom: start[0], center: [start[2], start[1]], hash: false });
+map.addControl(new maplibregl.NavigationControl(), 'top-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-left');
+
+// Every layer marked dw:date-filter has a filter ["all", startTest, endTest, ...].
+// Put the new year into both tests.
+function applyYear() {
+  label.textContent = yearWords(year);
+  slider.value = year; yearInput.value = year;
+  if (!map.isStyleLoaded()) return;
+  for (const layer of map.getStyle().layers) {
+    if (!(layer.metadata && layer.metadata['dw:date-filter'])) continue;
+    const f = JSON.parse(JSON.stringify(map.getFilter(layer.id)));
+    f[1][2] = year; f[2][2] = year;
+    map.setFilter(layer.id, f);
+  }
+  writeHash();
+}
+function writeHash() {
+  const c = map.getCenter();
+  history.replaceState(null, '', '#year=' + year + '&map=' + map.getZoom().toFixed(2) + '/' + c.lat.toFixed(5) + '/' + c.lng.toFixed(5));
+}
+function setYear(y) { if (Number.isFinite(y)) { year = Math.round(y); applyYear(); } }
+
+map.on('load', applyYear);
+map.on('moveend', writeHash);
+slider.addEventListener('input', () => setYear(+slider.value));
+yearInput.addEventListener('change', () => setYear(+yearInput.value));
+document.getElementById('back').onclick = () => setYear(year - 1);
+document.getElementById('fwd').onclick = () => setYear(year + 1);
+for (const b of document.querySelectorAll('#places button')) {
+  b.onclick = () => {
+    const [z, lat, lon] = b.dataset.map.split('/').map(Number);
+    setYear(+b.dataset.year);
+    map.jumpTo({ center: [lon, lat], zoom: z });
+  };
+}
+applyYear();
+</script>
+</body>
+</html>

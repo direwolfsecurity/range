@@ -12,9 +12,14 @@ and makes them work with no internet:
 
 Then it writes config.json for TileServer GL.
 
+With --ohm-tiles, it also adds the OpenHistoricalMap layer, but only when that
+file is in MAPS_DIR/data: the data source "ohm" and the style "ohm-historical"
+(from ohm/style.json, set to --ohm-year).
+
 Usage (install.sh runs this for you):
   python3 make-styles.py --src DIR --fonts DIR --out MAPS_DIR \
       --style NAME [--style NAME ...] --tiles planet.mbtiles --attribution TEXT
+      [--ohm-tiles ohm.mbtiles --ohm-style ohm/style.json --ohm-year 1850 --ohm-attribution TEXT]
   python3 make-styles.py --verify --out MAPS_DIR     (check only, change nothing)
 
 Exit code 0 = good, 1 = a problem that would break the map offline.
@@ -140,9 +145,14 @@ def verify(out_dir, problems):
         for u in urls:
             fail("style '%s' still points at the internet: %s" % (name, u), problems)
         sdir = os.path.dirname(sp)
-        for f in SPRITE_FILES:
+        # A style without icons (the historical one) has no sprite to check.
+        for f in SPRITE_FILES if "sprite" in style else []:
             if not os.path.isfile(os.path.join(sdir, f)):
                 fail("style '%s' sprite file missing: %s" % (name, f), problems)
+        for src_name, src in style.get("sources", {}).items():
+            url = src.get("url", "")
+            if url.startswith("mbtiles://{") and url[11:-1] not in cfg.get("data", {}):
+                fail("style '%s' uses data '%s', which config.json does not list" % (name, url[11:-1]), problems)
         fonts = fonts_used(style)
         bad = [f for f in sorted(fonts) if not check_font_dir(fonts_dir, f, problems)]
         icons = icons_used(style)
@@ -224,6 +234,10 @@ def build(args, problems):
             "tilejson": {"attribution": args.attribution},
         }
 
+    data = {"openmaptiles": {"mbtiles": args.tiles}}
+    if args.ohm_tiles:
+        add_ohm(args, out, styles_out, styles_cfg, data, problems)
+
     cfg = {
         "options": {
             "paths": {"root": "", "fonts": "fonts", "styles": "styles", "mbtiles": "data"},
@@ -233,11 +247,47 @@ def build(args, problems):
             "tileMargin": 0,
         },
         "styles": styles_cfg,
-        "data": {"openmaptiles": {"mbtiles": args.tiles}},
+        "data": data,
     }
     with open(os.path.join(out, "config.json"), "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
     print("Wrote " + os.path.join(out, "config.json"))
+
+
+def set_year(style, year):
+    """Put YEAR into every date-filtered layer: filter = ["all", start test, end test, ...]."""
+    count = 0
+    for layer in style.get("layers", []):
+        if (layer.get("metadata") or {}).get("dw:date-filter"):
+            f = layer["filter"]
+            f[1][2] = year
+            f[2][2] = year
+            count += 1
+    style.setdefault("metadata", {})["dw:year"] = year
+    return count
+
+
+def add_ohm(args, out, styles_out, styles_cfg, data, problems):
+    tiles = os.path.join(out, "data", args.ohm_tiles)
+    if not os.path.isfile(tiles):
+        print("OpenHistoricalMap: no %s yet, so no historical style (install.sh step ohm builds it)" % tiles)
+        return
+    print("Style ohm-historical (OpenHistoricalMap, year %d)" % args.ohm_year)
+    style = json.load(open(args.ohm_style, encoding="utf-8"))
+    n = set_year(style, args.ohm_year)
+    if n == 0:
+        fail("ohm style %s has no date-filtered layers" % args.ohm_style, problems)
+    sdir = os.path.join(styles_out, "ohm-historical")
+    os.makedirs(sdir, exist_ok=True)
+    with open(os.path.join(sdir, "style.json"), "w", encoding="utf-8") as f:
+        json.dump(style, f, indent=2, ensure_ascii=False)
+    data["ohm"] = {"mbtiles": args.ohm_tiles}
+    styles_cfg["ohm-historical"] = {
+        "style": "ohm-historical/style.json",
+        "serve_rendered": True,
+        "serve_data": True,
+        "tilejson": {"attribution": args.ohm_attribution},
+    }
 
 
 def main():
@@ -248,6 +298,10 @@ def main():
     p.add_argument("--style", action="append", default=[], help="style name (repeat)")
     p.add_argument("--tiles", default="planet.mbtiles")
     p.add_argument("--attribution", default="&copy; OpenMapTiles &copy; OpenStreetMap contributors")
+    p.add_argument("--ohm-tiles", help="OpenHistoricalMap tiles in MAPS_DIR/data (added only if the file exists)")
+    p.add_argument("--ohm-style", help="the historical style template (ohm/style.json)")
+    p.add_argument("--ohm-year", type=int, default=1850, help="year the historical PNG tiles show")
+    p.add_argument("--ohm-attribution", default="OpenHistoricalMap (CC0)")
     p.add_argument("--verify", action="store_true", help="check only")
     args = p.parse_args()
 
@@ -255,6 +309,8 @@ def main():
     if not args.verify:
         if not (args.src and args.fonts and args.style):
             p.error("--src, --fonts and at least one --style are needed to build")
+        if args.ohm_tiles and not args.ohm_style:
+            p.error("--ohm-tiles needs --ohm-style")
         build(args, problems)
     print("Checking " + args.out)
     verify(args.out, problems)

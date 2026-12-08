@@ -1,0 +1,32 @@
+# Test cases for ohm.yml. Check with:
+#   java -jar planetiler.jar verify ohm.yml
+examples:
+  - name: street with a full start date
+    input: { source: ohm, geometry: line, tags: { highway: residential, name: King Street, start_date: "1730-05-01" } }
+    output:
+      - { layer: transportation, geometry: line, min_zoom: 11, tags: { class: residential, kind: highway, name: King Street, start_year: 1730, end_year: null } }
+  - name: railway that closed
+    input: { source: ohm, geometry: line, tags: { railway: rail, start_date: "1834", end_date: "1901-03" } }
+    output:
+      - { layer: transportation, geometry: line, min_zoom: 6, tags: { class: rail, kind: railway, start_year: 1834, end_year: 1901 } }
+  - name: BC date stays negative
+    input: { source: ohm, geometry: polygon, tags: { historic: archaeological_site, name: Long Walls, start_date: "-0460", end_date: "-0403" } }
+    output:
+      - { layer: historic, geometry: polygon, tags: { class: archaeological_site, start_year: -460, end_year: -403 } }
+      - { layer: label, geometry: point, tags: { kind: historic, name: Long Walls, start_year: -460 } }
+  - name: a date that is not a plain date keeps its text but gets no year
+    input: { source: ohm, geometry: polygon, tags: { building: "yes", start_date: "c. 1850" } }
+    output:
+      - { layer: building, geometry: polygon, min_zoom: 13, tags: { start_date: "c. 1850", start_year: null } }
+  - name: dated county boundary
+    input: { source: ohm, geometry: polygon, tags: { boundary: administrative, admin_level: "6", name: Lancaster County, start_date: "1729-05-10" } }
+    output:
+      - { layer: boundary, geometry: polygon, min_zoom: 0, tags: { admin_level: 6, start_year: 1729 } }
+  - name: reservoir is water, not landuse
+    input: { source: ohm, geometry: polygon, tags: { landuse: reservoir } }
+    output:
+      - { layer: water, geometry: polygon }
+  - name: town label
+    input: { source: ohm, geometry: point, tags: { place: town, name: Lancaster, start_date: "1730" } }
+    output:
+      - { layer: label, geometry: point, min_zoom: 8, tags: { class: town, kind: place, start_year: 1730 } }
