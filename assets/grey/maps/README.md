@@ -44,6 +44,8 @@ The attribution text the server sends with every style is set in `maps.conf` (`A
 | `ohm/ohm.spec.yml` | Test cases for the schema. `install.sh` runs them before every OHM build. |
 | `ohm/style.json` | The `ohm-historical` style (parchment look). Edit it in Maputnik if you like. |
 | `ohm/index.html` | The year-slider page, served at `/ohm/`. |
+| `laser/index.html`, `laser/laser.js` | The laser SVG export page, served at `/laser/`. `laser.js` does the work, in the browser. |
+| `laser/test-laser.mjs` | Builds test SVGs from the server's tiles. `install.sh --check` runs it. |
 | `proxmox/create-vm.sh` | Runs on the Proxmox host. Creates the VM, later moves it to GREY and shrinks it. |
 
 ## Sizes and time
@@ -385,6 +387,55 @@ changes them as the slider moves. Keep that shape if you edit the style.
 
 OHM is mapped by volunteers. Some places are mapped through many years, others not at all. Students can add to it
 at openhistoricalmap.org, for example by tracing the county's old georeferenced maps, and the next rebuild shows their work.
+
+## Laser export (SVG for laser cutters)
+
+`http://172.16.11.60/laser/` turns any part of the map into an SVG for a laser cutter or engraver, at real size in
+millimetres. Everything runs in the browser from the server's own vector tiles, so it works offline and needs no extra
+software on the server.
+
+1. Pick the board: a size preset (12 × 16 in poster, A3, 100 mm coaster, ...) or your own width and height,
+   rectangle or circle, and a margin.
+2. Move and zoom the map until the red frame shows what you want. The panel shows the scale (1:N) and the distance across.
+3. Tick the layers you want and give each a colour. **Each colour becomes its own layer in LightBurn** (and in most laser
+   software), where you set cut, score or engrave. The defaults: main roads black, streets blue, railways orange,
+   water cyan, fills (water, parks, buildings) for raster engraving, and the board edge as a red cut line.
+4. Optional: a title, subtitle and coordinates in a band under the map, like a city poster.
+5. **Preview**, then **Download SVG**.
+
+What it does to make the file laser-friendly:
+
+- Tiles cut long roads into pieces and overlap a little at their edges. The export throws away each tile's overlap and
+  joins the pieces again, so every road is one path and no line is drawn twice.
+- Lines are smoothed to 0.05 mm (change it under "Lines") and bits shorter than 0.5 mm are dropped.
+- Roads in tunnels are left out.
+- Everything is clipped to the frame: a rectangle, or a circle with an optional round cut for coasters.
+- Layers are named, so Inkscape shows them as layers too.
+
+Things to know:
+
+- **Text** is ordinary SVG text in a serif font. LightBurn and other programs read SVG text differently. If yours shows
+  no text, open the file in Inkscape and use Path › Object to Path first.
+- Line widths in the file are for the look on screen only; the laser ignores them. Engraving a road at a set
+  width (or cutting a lattice where the streets are the solid part) needs the lines turned into outlines; that is not
+  in this version.
+- **Credit:** OpenStreetMap data needs a credit on things made from it. The "Map data © OpenStreetMap contributors" line
+  is on by default; engrave it on the back if you prefer. OpenHistoricalMap data (CC0) needs none.
+- With the historical map built, pick "Any year" and a year: the export holds only what existed that year. The
+  `/ohm/` page has a "Laser export of this view" link.
+
+On a server built before this was added, install the page once:
+
+```
+cd ~/range && git pull
+cd assets/grey/maps
+sudo bash install.sh --step config --go     # copies the page to /srv/maps/www/laser
+sudo bash install.sh --step service --go    # adds /laser/ to nginx
+sudo bash install.sh --check                # "laser export" lines should say ok
+```
+
+`--check` builds two small SVGs from the real tiles at the test point in `maps.conf`. By hand, from any machine with Node.js 18+:
+`node laser/test-laser.mjs http://172.16.11.60 7.4246 43.7384` (add `--historical` for the OHM tiles).
 
 ## Updating the map
 
