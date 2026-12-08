@@ -45,6 +45,7 @@
     <button data-year="-430" data-map="13/37.9715/23.7267">Athens, 431 BC</button>
     <button data-year="117" data-map="5/41.9/12.5">Rome, AD 117</button>
     <button data-year="1914" data-map="4/48/15">Europe, 1914</button>
+    <a id="laser-link" href="/laser/" style="margin-left:auto;align-self:center;color:#6b4423">Laser export of this view &rsaquo;</a>
   </div>
   <div id="note">Negative years are BC, as OpenHistoricalMap writes them (-0430 = 431 BC). Data: OpenHistoricalMap (CC0) &middot; seas &copy; OpenMapTiles &copy; OpenStreetMap contributors.</div>
 </div>
@@ -86,7 +87,9 @@ function applyYear() {
 }
 function writeHash() {
   const c = map.getCenter();
-  history.replaceState(null, '', '#year=' + year + '&map=' + map.getZoom().toFixed(2) + '/' + c.lat.toFixed(5) + '/' + c.lng.toFixed(5));
+  const where = map.getZoom().toFixed(2) + '/' + c.lat.toFixed(5) + '/' + c.lng.toFixed(5);
+  history.replaceState(null, '', '#year=' + year + '&map=' + where);
+  document.getElementById('laser-link').href = '/laser/#map=' + where + '&src=historical&year=' + year;
 }
 function setYear(y) { if (Number.isFinite(y)) { year = Math.round(y); applyYear(); } }
 

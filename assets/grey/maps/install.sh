@@ -614,6 +614,9 @@ step_config() {
   else
     echo "  WOULD RUN: python3 tools/make-styles.py --src $MAPS_DIR/src --fonts $MAPS_DIR/src/fonts --out $MAPS_DIR ${names[*]} ${ohm_args[*]}"
   fi
+  # The laser export page, at /laser/ (runs in the browser; needs no extra software)
+  run install -D -m 644 "$HERE/laser/index.html" "$MAPS_DIR/www/laser/index.html"
+  run install -D -m 644 "$HERE/laser/laser.js" "$MAPS_DIR/www/laser/laser.js"
   # The year-slider page for the historical map, at /ohm/
   if [ "$OHM" = "yes" ]; then
     run install -D -m 644 "$HERE/ohm/index.html" "$MAPS_DIR/www/ohm/index.html"
@@ -680,6 +683,12 @@ $ipv6_listen
         proxy_cache_valid 200 30d;
         proxy_cache_lock on;
         add_header X-Cache \$upstream_cache_status;
+    }
+
+    # Laser SVG export page (static files, written by the config step)
+    location /laser/ {
+        alias $MAPS_DIR/www/laser/;
+        index index.html;
     }
 
     # OpenHistoricalMap year-slider page (static file, written by the config step)
@@ -816,6 +825,17 @@ check() {
   done
   code="$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1/fonts/Noto%20Sans%20Regular/0-255.pbf' || true)"
   [ "$code" = "200" ] && c_ok "font Noto Sans Regular" || c_bad "font Noto Sans Regular returned '$code'"
+  for f in "/laser/" "/laser/laser.js"; do
+    code="$(curl -s -o "$t/tile" -w '%{http_code}' "http://127.0.0.1$f" || true)"
+    if [ "$code" = "200" ] && [ -s "$t/tile" ]; then c_ok "laser export: $f"
+    else c_bad "laser export: $f returned '$code' (run: sudo bash install.sh --step config --go, then --step service --go)"; fi
+  done
+  # Build two small SVGs from the real tiles around the test point
+  if [ -x "$NODE_BIN" ] && (cd "$t" && "$NODE_BIN" "$HERE/laser/test-laser.mjs" http://127.0.0.1 "$TEST_LON" "$TEST_LAT" > "$t/laser.log" 2>&1); then
+    c_ok "laser export: SVGs built from the tiles at $TEST_PLACE ($(grep -c '^  ok' "$t/laser.log") checks)"
+  else
+    c_bad "laser export: test failed. Its output:"; sed 's/^/    /' "$t/laser.log" 2>/dev/null | tail -n 25
+  fi
   if [ "$OHM" = "yes" ]; then
     for f in "/data/ohm.json" "/styles/ohm-historical/style.json" "/styles/ohm-historical/0/0/0.png" "/ohm/" "/maplibre-gl.js"; do
       code="$(curl -s -o "$t/tile" -w '%{http_code}' "http://127.0.0.1$f" || true)"

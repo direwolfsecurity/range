@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<!--
+  Dire Wolf Security - laser map export. Served at /laser/ by the map server.
+  Frame an area, pick the layers and the board size, download an SVG in mm.
+  Works offline: MapLibre comes from TileServer GL (/maplibre-gl.js), the tiles
+  from this server, the export code from ./laser.js.
+  License: GPL-3.0. Map data: (c) OpenStreetMap contributors / OpenHistoricalMap.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laser map export</title>
+<link rel="stylesheet" href="/maplibre-gl.css">
+<script src="/maplibre-gl.js"></script>
+<style>
+  :root { --ink: #2b211a; --paper: #faf5e9; --line: #8b6a43; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.35 system-ui, sans-serif; color: var(--ink); }
+  #app { display: flex; height: 100%; }
+  #side { width: 340px; overflow-y: auto; background: var(--paper); border-right: 1px solid var(--line); padding: 12px 14px 40px; }
+  #main { flex: 1; position: relative; overflow: hidden; }
+  #map { position: absolute; inset: 0; }
+  h1 { font-size: 18px; margin: 0 0 2px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; margin: 16px 0 6px; color: #6b4423; }
+  .sub { font-size: 12px; color: #5b4a3a; margin-bottom: 8px; }
+  label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type=number] { width: 72px; }
+  input[type=text] { width: 100%; }
+  select, input { font: inherit; }
+  .grp { display: grid; grid-template-columns: 20px 1fr 92px 58px; gap: 4px; align-items: center; margin: 3px 0; }
+  .grp .sw { width: 12px; height: 12px; border: 1px solid #0006; display: inline-block; vertical-align: middle; margin-right: 3px; }
+  .grp input[type=number] { width: 56px; }
+  .hint { font-size: 12px; color: #6b5a4a; }
+  #info { font-size: 12px; background: #efe6d2; border: 1px solid #d6c3a0; border-radius: 4px; padding: 6px 8px; margin-top: 8px; }
+  .btns { display: flex; gap: 8px; margin-top: 14px; position: sticky; bottom: -40px; background: var(--paper); padding: 8px 0; }
+  button { font: inherit; padding: 7px 12px; border-radius: 5px; border: 1px solid var(--line); background: #efe6d2; cursor: pointer; }
+  button.main { background: #8b5a2b; color: #fff; border-color: #6b4423; }
+  button:disabled { opacity: .5; cursor: wait; }
+  #status { font-size: 12px; margin-top: 6px; min-height: 1.3em; }
+  #status.err { color: #b00020; }
+  /* the frame over the map: what will be on the board */
+  #frame { position: absolute; pointer-events: none; outline: 2px solid #b00020; box-shadow: 0 0 0 9999px rgba(250, 245, 233, .55); }
+  #frame.circle { border-radius: 50%; }
+  #frame-label { position: absolute; left: 0; top: -22px; background: #b00020; color: #fff; font-size: 12px; padding: 1px 6px; border-radius: 3px; white-space: nowrap; }
+  #preview { position: absolute; inset: 0; background: rgba(40, 30, 20, .65); display: none; align-items: center; justify-content: center; z-index: 5; }
+  #preview.show { display: flex; }
+  #preview .box { background: var(--paper); border-radius: 8px; padding: 12px; max-width: 94%; max-height: 94%; display: flex; gap: 14px; }
+  #preview img { max-height: 84vh; max-width: 60vw; background: #d9c7a7; box-shadow: 0 2px 12px #0005; }
+  #preview table { font-size: 12px; border-collapse: collapse; }
+  #preview td { padding: 2px 6px; border-bottom: 1px solid #e3d3b2; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h1>Laser map export</h1>
+    <div class="sub">Move and zoom the map so the red frame shows what you want on the board. Then download the SVG.</div>
+
+    <h2>Map</h2>
+    <label><input type="radio" name="source" value="modern" checked> Today (OpenStreetMap)</label>
+    <label id="hist-option"><input type="radio" name="source" value="historical"> Any year (OpenHistoricalMap)</label>
+    <div id="year-row" class="row" style="display:none">
+      Year <input id="year" type="number" value="1850" min="-4000" max="2100"> <span id="year-words" class="hint"></span>
+    </div>
+    <div class="row"><span class="hint">Go to</span>
+      <input id="goto" type="text" placeholder="lat, lon (e.g. 40.0379, -76.3055)" style="flex:1">
+    </div>
+
+    <h2>Board</h2>
+    <div class="row">
+      <select id="preset">
+        <option value="">Size…</option>
+        <option value="rect,305,406">12 × 16 in poster</option>
+        <option value="rect,203,254">8 × 10 in</option>
+        <option value="rect,297,420">A3</option>
+        <option value="rect,210,297">A4</option>
+        <option value="rect,400,400">400 mm square</option>
+        <option value="circle,100,100">100 mm coaster</option>
+        <option value="circle,300,300">300 mm round</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>W <input id="w" type="number" value="305" min="20" max="2000"></label>
+      <label>H <input id="h" type="number" value="406" min="20" max="2000"></label> mm
+    </div>
+    <div class="row">
+      <label><input type="radio" name="shape" value="rect" checked> Rectangle</label>
+      <label><input type="radio" name="shape" value="circle"> Circle</label>
+    </div>
+    <div class="row"><label>Margin <input id="margin" type="number" value="12" min="0" max="200"> mm</label></div>
+
+    <h2>Title</h2>
+    <input id="title" type="text" placeholder="LANCASTER" value="">
+    <input id="subtitle" type="text" placeholder="Pennsylvania" value="" style="margin-top:4px">
+    <label><input id="coords" type="checkbox" checked> Coordinates under the title</label>
+    <label>Title band <input id="band" type="number" value="70" min="10" max="400"> mm</label>
+    <div class="hint">Rectangles only. Leave the title empty for no band. Laser software reads SVG text differently: if yours shows no text, convert it to paths in Inkscape first (Path &rsaquo; Object to Path).</div>
+
+    <h2>Layers</h2>
+    <div class="hint">Each colour becomes its own layer in LightBurn (and most laser software): set cut, score or engrave per colour there. Width is only for the look on screen.</div>
+    <div id="groups"></div>
+
+    <h2>Lines</h2>
+    <label><input id="border" type="checkbox" checked> Cut line around the board (red)</label>
+    <label><input id="circlecut" type="checkbox" checked> Round cut for circles</label>
+    <label><input id="mapborder" type="checkbox" checked> Line around the map</label>
+    <label><input id="credit" type="checkbox" checked> Map credit line</label>
+    <label>Smooth lines to <input id="simplify" type="number" value="0.05" step="0.01" min="0" max="2"> mm</label>
+    <label>Drop bits shorter than <input id="minlen" type="number" value="0.5" step="0.1" min="0" max="50"> mm</label>
+
+    <div id="info"></div>
+    <div class="btns">
+      <button id="btn-preview" class="main">Preview</button>
+      <button id="btn-download">Download SVG</button>
+    </div>
+    <div id="status"></div>
+  </div>
+  <div id="main">
+    <div id="map"></div>
+    <div id="frame"><div id="frame-label"></div></div>
+    <div id="preview"><div class="box">
+      <img id="preview-img" alt="Preview of the SVG">
+      <div>
+        <table id="preview-stats"></table>
+        <div class="btns" style="position:static">
+          <button id="btn-dl2" class="main">Download SVG</button>
+          <button id="btn-close">Close</button>
+        </div>
+      </div>
+    </div></div>
+  </div>
+</div>
+
+<script type="module">
+import * as L from './laser.js';
+
+const $ = (id) => document.getElementById(id);
+const val = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+const state = { source: 'modern', groups: {} };
+
+// ---- the map
+// The server's styles. Use the source's own style for the background map, or
+// a base style the server has if that one is missing.
+const serverStyles = await fetch('/styles.json').then((r) => r.json()).then((l) => l.map((s) => s.id)).catch(() => []);
+function styleUrl(source) {
+  const want = L.SOURCES[source].style;
+  const order = [want, 'positron', 'osm-bright', 'basic', 'dark-matter', ...serverStyles.filter((s) => s !== 'ohm-historical')];
+  const id = !serverStyles.length ? want : (order.find((s) => serverStyles.includes(s)) || serverStyles[0]);
+  return '/styles/' + id + '/style.json';
+}
+const map = new maplibregl.Map({ container: 'map', style: styleUrl('modern'),
+  center: [-76.3055, 40.0379], zoom: 13, dragRotate: false, pitchWithRotate: false });
+map.touchZoomRotate.disableRotation();
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
+
+// Is there historical data on this server?
+fetch('/data/ohm.json').then((r) => { if (!r.ok) $('hist-option').style.display = 'none'; })
+  .catch(() => { $('hist-option').style.display = 'none'; });
+
+// ---- options -> layout -> frame on the map
+function options() {
+  const shape = val('shape');
+  return {
+    server: '', source: state.source, year: Number($('year').value),
+    widthMm: Number($('w').value), heightMm: Number($('h').value), marginMm: Number($('margin').value), shape,
+    title: $('title').value.trim(), subtitle: $('subtitle').value.trim(), coords: $('coords').checked, bandMm: Number($('band').value),
+    border: $('border').checked, circleCut: $('circlecut').checked, mapBorder: $('mapborder').checked, credit: $('credit').checked,
+    simplifyMm: Number($('simplify').value), minLengthMm: Number($('minlen').value), groups: state.groups,
+  };
+}
+
+function frameRect() {
+  const o = options(), lay = L.layout(o);
+  const el = $('main').getBoundingClientRect();
+  const k = Math.min((el.width * 0.82) / lay.mapBox.w, (el.height * 0.82) / lay.mapBox.h);
+  const w = lay.mapBox.w * k, h = lay.mapBox.h * k;
+  return { x: (el.width - w) / 2, y: (el.height - h) / 2, w, h, lay, o };
+}
+
+function placeFrame() {
+  const f = frameRect(), fr = $('frame');
+  Object.assign(fr.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
+  fr.classList.toggle('circle', f.o.shape === 'circle');
+  $('frame-label').textContent = `map area ${Math.round(f.lay.mapBox.w)} × ${Math.round(f.lay.mapBox.h)} mm`;
+  // scale on the board
+  const a = map.unproject([f.x, f.y + f.h / 2]), b = map.unproject([f.x + f.w, f.y + f.h / 2]);
+  const m = L.metres([a.lng, a.lat], [b.lng, b.lat]);
+  const c = map.unproject([f.x + f.w / 2, f.y + f.h / 2]);
+  const ratio = Math.round((m * 1000) / f.lay.mapBox.w);
+  $('info').innerHTML = `Map across: <b>${m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m'}</b> ` +
+    `(${(m / 1609.344).toFixed(2)} mi)<br>Scale about <b>1:${ratio.toLocaleString()}</b> &middot; 1 mm on the board = ${(ratio / 1000).toFixed(1)} m<br>` +
+    `Centre ${L.formatCoords(c.lng, c.lat)}`;
+  if (f.lay.mapBox.w < 10 || f.lay.mapBox.h < 10) $('info').innerHTML += '<br><b>The margin and title band leave almost no map.</b>';
+  saveHash();
+}
+
+function frameBounds() {
+  const f = frameRect();
+  const nw = map.unproject([f.x, f.y]), se = map.unproject([f.x + f.w, f.y + f.h]);
+  return [nw.lng, se.lat, se.lng, nw.lat];
+}
+
+// ---- layer list for the chosen source
+function buildGroups() {
+  const src = L.SOURCES[state.source];
+  state.groups = {};
+  const box = $('groups');
+  box.innerHTML = '';
+  for (const g of src.groups) {
+    state.groups[g.id] = { on: g.on, color: g.color, width: g.width ?? 0 };
+    const row = document.createElement('div');
+    row.className = 'grp';
+    const opts = L.PALETTE.map((p) => `<option value="${p.hex}" ${p.hex === g.color ? 'selected' : ''}>${p.name}</option>`).join('');
+    row.innerHTML = `<input type="checkbox" ${g.on ? 'checked' : ''}><span>${g.label}</span>` +
+      `<span><span class="sw" style="background:${g.color}"></span><select>${opts}</select></span>` +
+      (g.kind === 'fill' ? '<span class="hint">fill</span>' : `<input type="number" step="0.05" min="0.05" value="${g.width}" title="line width (mm), for the look only">`);
+    const [cb, , cs] = row.children;
+    cb.onchange = () => { state.groups[g.id].on = cb.checked; };
+    cs.querySelector('select').onchange = (e) => { state.groups[g.id].color = e.target.value; cs.querySelector('.sw').style.background = e.target.value; };
+    if (g.kind !== 'fill') row.children[3].onchange = (e) => { state.groups[g.id].width = Number(e.target.value); };
+    box.appendChild(row);
+  }
+}
+
+// ---- historical year on the on-screen map (same filters as the /ohm/ page)
+function applyYear() {
+  $('year-words').textContent = L.yearWords(Number($('year').value));
+  if (state.source !== 'historical' || !map.isStyleLoaded()) return;
+  const y = Number($('year').value);
+  for (const layer of map.getStyle().layers) {
+    if (!(layer.metadata && layer.metadata['dw:date-filter'])) continue;
+    const f = JSON.parse(JSON.stringify(map.getFilter(layer.id)));
+    f[1][2] = y; f[2][2] = y;
+    map.setFilter(layer.id, f);
+  }
+}
+
+function setSource(s) {
+  state.source = s;
+  $('year-row').style.display = s === 'historical' ? 'flex' : 'none';
+  map.setStyle(styleUrl(s));
+  map.once('styledata', () => map.once('idle', applyYear));
+  buildGroups();
+  saveHash();
+}
+
+// ---- export
+async function makeSvg() {
+  const o = options();
+  o.bounds = frameBounds();
+  $('btn-preview').disabled = $('btn-download').disabled = true;
+  $('status').className = '';
+  $('status').textContent = 'Fetching map tiles…';
+  try {
+    const res = await L.exportSvg({ ...o, onProgress: (d, t) => { $('status').textContent = `Fetching map tiles: ${d} of ${t}`; } });
+    $('status').textContent = `Done: zoom ${res.stats.zoom}, ${res.stats.tiles} tiles, ${Math.round(res.svg.length / 1024)} KB.`;
+    return res;
+  } catch (e) {
+    $('status').className = 'err';
+    $('status').textContent = e.message;
+    throw e;
+  } finally {
+    $('btn-preview').disabled = $('btn-download').disabled = false;
+  }
+}
+
+function fileName(o) {
+  const base = (o.title || (o.source === 'historical' ? 'map-' + o.year : 'map')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'map';
+  return `${base}-${o.widthMm}x${o.heightMm}mm.svg`;
+}
+let last = null;
+function download(res, o) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([res.svg], { type: 'image/svg+xml' }));
+  a.download = fileName(o);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+$('btn-preview').onclick = async () => {
+  const o = options();
+  const res = await makeSvg();
+  last = { res, o };
+  $('preview-img').src = URL.createObjectURL(new Blob([res.svg], { type: 'image/svg+xml' }));
+  const rows = Object.values(res.stats.groups).map((g) =>
+    `<tr><td><span style="display:inline-block;width:10px;height:10px;background:${g.color}"></span></td><td>${g.label}</td>` +
+    `<td>${g.kind === 'fill' ? g.areas + ' areas' : g.paths + ' paths, ' + (g.lengthMm / 1000).toFixed(2) + ' m of line'}</td></tr>`).join('');
+  $('preview-stats').innerHTML = `<tr><td colspan=3><b>${o.widthMm} × ${o.heightMm} mm</b>, scale about 1:${res.stats.scale.toLocaleString()}</td></tr>${rows}`;
+  $('preview').classList.add('show');
+};
+$('btn-download').onclick = async () => { const o = options(); download(await makeSvg(), o); };
+$('btn-dl2').onclick = () => { if (last) download(last.res, last.o); };
+$('btn-close').onclick = () => $('preview').classList.remove('show');
+
+// ---- wiring
+for (const el of document.querySelectorAll('#side input, #side select')) el.addEventListener('input', placeFrame);
+for (const r of document.querySelectorAll('input[name=source]')) r.onchange = () => setSource(val('source'));
+$('year').addEventListener('change', applyYear);
+$('preset').onchange = () => {
+  const [shape, w, h] = $('preset').value.split(',');
+  if (!shape) return;
+  document.querySelector(`input[name=shape][value=${shape}]`).checked = true;
+  $('w').value = w; $('h').value = h;
+  if (shape === 'circle') $('margin').value = Math.max(2, Math.round(Number(w) * 0.03));
+  placeFrame();
+};
+$('goto').onchange = () => {
+  const m = $('goto').value.match(/(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/);
+  if (m) map.jumpTo({ center: [Number(m[2]), Number(m[1])] });
+};
+map.on('move', placeFrame);
+window.addEventListener('resize', placeFrame);
+
+function saveHash() {
+  const c = map.getCenter();
+  history.replaceState(null, '', `#map=${map.getZoom().toFixed(2)}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}&src=${state.source}&year=${$('year').value}`);
+}
+(function readHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const m = (h.get('map') || '').split('/').map(Number);
+  if (m.length === 3 && m.every(Number.isFinite)) map.jumpTo({ zoom: m[0], center: [m[2], m[1]] });
+  if (h.get('year')) $('year').value = h.get('year');
+  if (h.get('src') === 'historical') { document.querySelector('input[name=source][value=historical]').checked = true; setSource('historical'); }
+  else buildGroups();
+})();
+map.on('load', () => { applyYear(); placeFrame(); });
+placeFrame();
+</script>
+</body>
+</html>
