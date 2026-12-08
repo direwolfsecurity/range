@@ -1,0 +1,268 @@
+# Dire Wolf Security - OpenHistoricalMap vector tile schema for Planetiler
+#
+# Turns an OpenHistoricalMap planet file (.osm.pbf) into one ohm.mbtiles file.
+# Run by install.sh (step ohm). By hand:
+#   java -jar planetiler.jar generate-custom --schema=ohm.yml --osm_path=ohm-planet.osm.pbf --output=ohm.mbtiles
+#
+# Every feature keeps its dates, so a style can show the map as it was in any year:
+#   start_year, end_year  whole years as numbers (negative = BC, as OHM writes them:
+#                         -0479 is 480 BC). Missing when the tag is missing or not
+#                         a plain date. A missing start means "since always", a
+#                         missing end means "still there".
+#   start_date, end_date  the original tags, for display
+# A feature exists in year Y when start_year <= Y < end_year (end_date is the first
+# day it no longer existed, OHM's convention).
+#
+# OHM data is CC0 (public domain). License of this file: GPL-3.0.
+
+schema_name: Dire Wolf OpenHistoricalMap
+schema_description: OpenHistoricalMap features with start and end years, for a year slider
+attribution: '<a href="https://www.openhistoricalmap.org/copyright">OpenHistoricalMap</a>'
+
+args:
+  osm_path:
+    description: OpenHistoricalMap planet file
+    default: ohm-planet.osm.pbf
+
+examples: ohm.spec.yml
+
+sources:
+  ohm:
+    type: osm
+    local_path: '${ args.osm_path }'
+
+definitions:
+  # YAML cannot splice one list into another, so each attribute has its own anchor.
+  attrs:
+    - &name { key: name, tag_value: name }
+    - &name_en { key: name_en, tag_value: "name:en" }
+    - &start_date { key: start_date, tag_value: start_date }
+    - &end_date { key: end_date, tag_value: end_date }
+    - &start_year
+      key: start_year
+      type: integer
+      include_when: '${ feature.tags.has("start_date") && feature.tags.start_date.matches("^-?[0-9]{1,4}(-.*)?$") }'
+      value: '${ feature.tags.start_date.replaceRegex("^(-?[0-9]+).*$", "$1") }'
+    - &end_year
+      key: end_year
+      type: integer
+      include_when: '${ feature.tags.has("end_date") && feature.tags.end_date.matches("^-?[0-9]{1,4}(-.*)?$") }'
+      value: '${ feature.tags.end_date.replaceRegex("^(-?[0-9]+).*$", "$1") }'
+
+layers:
+  # Lakes, ponds, reservoirs, river areas. (Seas come from the modern openmaptiles tiles.)
+  - id: water
+    features:
+      - source: ohm
+        geometry: polygon
+        min_zoom: 4
+        include_when:
+          natural: water
+          waterway: riverbank
+          landuse: [reservoir, basin]
+        attributes:
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+
+  - id: waterway
+    features:
+      - source: ohm
+        geometry: line
+        min_zoom: 7
+        include_when:
+          waterway: [river, canal, stream, ditch, drain, aqueduct]
+        attributes:
+          - key: class
+            tag_value: waterway
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+
+  # Fields, woods, parks, cemeteries, built-up areas
+  - id: landuse
+    features:
+      - source: ohm
+        geometry: polygon
+        min_zoom: 8
+        include_when:
+          landuse: __any__
+          leisure: [park, garden, common, pitch, playground, recreation_ground]
+          natural: [wood, scrub, grassland, heath, wetland, beach, sand, bare_rock]
+          amenity: [grave_yard, marketplace, school, university, college, hospital]
+        exclude_when:
+          landuse: [reservoir, basin]
+        attributes:
+          - key: class
+            type: match_value
+          - key: kind
+            type: match_key
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+
+  - id: building
+    features:
+      - source: ohm
+        geometry: polygon
+        min_zoom: 13
+        include_when:
+          building: __any__
+        exclude_when:
+          building: "no"
+        attributes:
+          - key: class
+            tag_value: building
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+
+  # Roads, paths and railways
+  - id: transportation
+    features:
+      - source: ohm
+        geometry: line
+        include_when:
+          highway: __any__
+          railway: [rail, light_rail, narrow_gauge, tram, subway, abandoned, disused, preserved, funicular]
+        exclude_when:
+          area: "yes"
+        min_zoom:
+          default_value: 11
+          overrides:
+            4:
+              highway: [motorway, trunk]
+            6:
+              highway: primary
+              railway: [rail, narrow_gauge]
+            8:
+              highway: [secondary, tertiary]
+            13:
+              highway: [path, footway, cycleway, bridleway, steps, track, service]
+        attributes:
+          - key: class
+            coalesce:
+              - tag_value: highway
+              - tag_value: railway
+          - key: kind
+            type: match_key
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+
+  # Countries, states, counties, towns over time: OHM's richest data
+  - id: boundary
+    features:
+      - source: ohm
+        geometry: polygon
+        min_zoom: 0
+        include_when:
+          boundary: administrative
+        attributes:
+          - key: admin_level
+            tag_value: admin_level
+            type: integer
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+
+  # Archaeological sites, castles, walls, monuments (outlines)
+  - id: historic
+    features:
+      - source: ohm
+        geometry: polygon
+        min_zoom: 10
+        include_when:
+          historic: __any__
+        attributes:
+          - key: class
+            tag_value: historic
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+      - source: ohm
+        geometry: line
+        min_zoom: 10
+        include_when:
+          historic: __any__
+          barrier: city_wall
+        attributes:
+          - key: class
+            coalesce:
+              - tag_value: historic
+              - tag_value: barrier
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+
+  # Names: places, and named historic features
+  - id: label
+    features:
+      - source: ohm
+        geometry: point
+        include_when:
+          place: __any__
+        min_zoom:
+          default_value: 12
+          overrides:
+            2:
+              place: [country, state]
+            5:
+              place: city
+            8:
+              place: town
+            10:
+              place: [village, suburb]
+        attributes:
+          - key: class
+            tag_value: place
+          - key: kind
+            value: place
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
+      - source: ohm
+        geometry: innermost_point
+        min_zoom: 12
+        include_when:
+          __all__:
+            - name: __any__
+            - historic: __any__
+        attributes:
+          - key: class
+            tag_value: historic
+          - key: kind
+            value: historic
+          - *name
+          - *name_en
+          - *start_date
+          - *end_date
+          - *start_year
+          - *end_year
