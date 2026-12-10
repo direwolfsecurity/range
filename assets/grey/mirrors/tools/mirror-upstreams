@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# mirror-upstreams - writes the addresses of Ubuntu's REAL servers into nginx, for mirror.lab.
+#
+# Why: on the range, archive.ubuntu.com points at this mirror. So the mirror can't just ask DNS
+# for "archive.ubuntu.com" when it needs a file: it would get its own address. Instead this script
+# asks real internet DNS (UPSTREAM_DNS) for the real addresses and writes them down. nginx then
+# connects to those addresses and never looks the names up itself.
+#
+# Runs at install time and once a day (direwolf-mirror-upstreams.timer).
+# If the lookup fails (no internet), the last good addresses stay. Nothing breaks.
+# OFFLINE=yes in the settings points every server at a closed local port instead, so the mirror
+# hands out what it has at once without waiting for Ubuntu.
+#
+# Usage: sudo mirror-upstreams          (installed by install.sh in /usr/local/sbin)
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+set -euo pipefail
+
+SETTINGS="/etc/direwolf-mirror/settings"
+OUT="/etc/nginx/direwolf-mirror-upstreams.conf"
+
+UPSTREAM_DNS="1.1.1.1"
+OFFLINE="no"
+if [[ -f "$SETTINGS" ]]; then
+    while IFS='=' read -r key value; do
+        case "$key" in
+            UPSTREAM_DNS|OFFLINE) printf -v "$key" '%s' "$value" ;;
+        esac
+    done < "$SETTINGS"
+fi
+
+# nginx name for the server  ->  Ubuntu's real name
+UPSTREAMS=(
+    "ubuntu_archive   archive.ubuntu.com"
+    "ubuntu_security  security.ubuntu.com"
+    "ubuntu_ports     ports.ubuntu.com"
+)
+
+# Real IPv4 addresses for one name, one per line (empty when the lookup fails).
+lookup() {
+    dig +short +time=3 +tries=2 @"$UPSTREAM_DNS" "$1" A 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+){3}$' | sort -u || true
+}
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+{
+    echo "# $OUT - written by mirror-upstreams on $(date '+%Y-%m-%d %H:%M'). Do not edit; it is replaced."
+    if [[ "$OFFLINE" == "yes" ]]; then
+        echo "# OFFLINE=yes: every server is a closed local port, so the mirror only hands out what it has."
+    else
+        echo "# Ubuntu's real servers, looked up with internet DNS ($UPSTREAM_DNS)."
+    fi
+} > "$tmp"
+
+for line in "${UPSTREAMS[@]}"; do
+    read -r tag real <<< "$line"
+    echo "upstream $tag {" >> "$tmp"
+    if [[ "$OFFLINE" == "yes" ]]; then
+        echo "    server 127.0.0.1:9;    # nothing listens here: 'connection refused' at once" >> "$tmp"
+    else
+        addrs="$(lookup "$real")"
+        if [[ -z "$addrs" ]]; then
+            if [[ -f "$OUT" ]]; then
+                echo "mirror-upstreams: no answer for $real from $UPSTREAM_DNS (no internet?). Keeping the last good addresses."
+                exit 0
+            fi
+            echo "mirror-upstreams: no answer for $real from $UPSTREAM_DNS, and no addresses saved yet." >&2
+            echo "  The first run needs the internet. Check: dig @$UPSTREAM_DNS $real" >&2
+            exit 1
+        fi
+        echo "    # $real" >> "$tmp"
+        while read -r ip; do
+            echo "    server $ip:80;" >> "$tmp"
+        done <<< "$addrs"
+    fi
+    echo "    keepalive 8;" >> "$tmp"
+    echo "}" >> "$tmp"
+done
+
+if [[ -f "$OUT" ]] && diff -q <(grep -v '^#' "$tmp") <(grep -v '^#' "$OUT") >/dev/null; then
+    echo "mirror-upstreams: no change."
+    exit 0
+fi
+
+[[ -f "$OUT" ]] && cp -p "$OUT" "$OUT.last"
+install -m 644 "$tmp" "$OUT"
+if nginx -t -q 2>/dev/null; then
+    systemctl reload nginx 2>/dev/null || true
+    echo "mirror-upstreams: new addresses written and nginx reloaded."
+    grep -E '^upstream|server ' "$OUT" | sed 's/^/   /'
+else
+    echo "mirror-upstreams: nginx did not accept the new file. Putting the old one back." >&2
+    [[ -f "$OUT.last" ]] && mv "$OUT.last" "$OUT"
+    exit 1
+fi

@@ -4,7 +4,7 @@ Grey assets are the fake internet. Neither team controls them; either team may u
 They live on VLAN 110 (GREY, 172.16.11.0/24), mostly on pve-r05.
 
 This list was agreed on 2026-11-13. It is in rough build order. The Status column says what is built.
-Addresses in use or proposed on GREY: resolver 172.16.11.10, roots 172.16.11.11 and .12, reverse DNS .13, CA .20, connectivity check .30, whois .43, GeoIP .50, maps .60, MQTT .83, NTP .123.
+Addresses in use or proposed on GREY: resolver 172.16.11.10, roots 172.16.11.11 and .12, reverse DNS .13, CA .20, connectivity check .30, Ubuntu mirror .40, whois .43, GeoIP .50, maps .60, MQTT .83, NTP .123.
 
 ## The rule that ties it together
 
@@ -37,7 +37,7 @@ To build the whole core on a Proxmox host in one go (containers, installs, names
 | 7 | Registry (fake ARIN) | `whois\` | `whois.lab`: whois on port 43, RDAP over HTTP and a web lookup page. Reads the registry file; domain questions go to the registrar. Plain `whois` works once check.lab answers `whois.arin.net` and friends. | Script written and tested on a test machine, not built on the range yet |
 | 8 | GeoIP database | `geoip\` | `geoip.lab`: MaxMind-format City, Country and ASN files built from the registry file, RFC 1918 ranges included. Download and update service, and a client that makes web servers geo-aware (Apache `mod_maxminddb`, nginx, PHP). | Script written and tested on a test machine (not the Apache module), not built on the range yet |
 | 9 | Map tile server | `maps\` | TileServer GL with OpenStreetMap vector tiles. Serves vector and PNG tiles. Plan for embeddable map services (JS libraries, HTTPS, geocoding, tracking): `maps\docs\web-map-services.md`. | Built (Monaco test data), not yet at its GREY address |
-| 10 | Package mirrors | `mirrors\` | Kali/Debian apt, PyPI, container registry, Windows updates. The staging repo at .40 is the start. | Not started |
+| 10 | Package mirrors | `mirrors\` | `mirror.lab` (.40): Ubuntu 24.04/26.04 apt for PCs and Raspberry Pis, with no changes on the boxes (check.lab answers `archive.ubuntu.com` and friends). A caching mirror: it keeps every file it hands out, and keeps working in CLOSED mode. Later: Kali/Debian apt, PyPI, container registry, Windows updates. | Ubuntu part written and tested on a test machine, not built on the range yet |
 | 11 | Domain registrar | `root-dns\registrar\` | Web portal where students register a domain and get a delegation. Runs on the two root servers. | Built on the range |
 | 12 | Mail and Git host | `mail\`, `git\` | Internet mail and Gitea, for phishing and code-leak scenarios. | Not started |
 | 13 | Update and intel feeds | `feeds\` | Suricata rules, ClamAV signatures, GeoIP update endpoint, IP reputation blocklist. | Not started |
