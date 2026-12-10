@@ -33,6 +33,21 @@ if [[ -f "$SETTINGS" ]]; then
         esac
     done < "$SETTINGS"
 fi
+# Only release names are allowed here (noble, resolute ...). Anything else stops with a hint.
+for word in "$@"; do
+    case "$word" in
+        -h|--help)
+            sed -n '2,17p' "$0"; exit 0 ;;
+        --check)
+            echo "mirror-warm only fills the mirror. To check it, run:"
+            echo "   bash /opt/direwolf/range/assets/grey/mirrors/install.sh --check"
+            exit 1 ;;
+        -*)
+            echo "mirror-warm: unknown option '$word'. It takes only release names, like: mirror-warm noble" >&2
+            exit 1 ;;
+    esac
+    [[ "$word" =~ ^[a-z]+$ ]] || { echo "mirror-warm: '$word' is not a release name (like noble or resolute)." >&2; exit 1; }
+done
 [[ $# -gt 0 ]] && WARM_RELEASES="$*"
 
 [[ -f "$LIST" ]]    || { echo "mirror-warm: no package list at $LIST (run install.sh --go)." >&2; exit 1; }
