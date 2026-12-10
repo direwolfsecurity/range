@@ -140,9 +140,10 @@ fi
 # --warm
 # ---------------------------------------------------------------------------
 if (( WARM )); then
-    command -v mirror-warm >/dev/null || die "Not installed yet. Run: sudo bash install.sh --go"
+    # Full path: "pct exec" from the Proxmox host may run with a short PATH.
+    [[ -x /usr/local/sbin/mirror-warm ]] || die "Not installed yet (no /usr/local/sbin/mirror-warm). Run: sudo bash install.sh --go"
     say "Warm-up: $WARM_RELEASES ($WARM_ARCHES). The first run downloads several GB; later runs only what is new."
-    exec mirror-warm
+    exec /usr/local/sbin/mirror-warm
 fi
 
 # ---------------------------------------------------------------------------
@@ -270,7 +271,7 @@ put "$TOOLS/mirror-warm" /usr/local/sbin/mirror-warm 755
 
 say "Ubuntu's real addresses (asked from $UPSTREAM_DNS, not the range resolver)"
 if (( GO )); then
-    mirror-upstreams || die "Could not look up Ubuntu's servers. The first --go needs the internet."
+    /usr/local/sbin/mirror-upstreams || die "Could not look up Ubuntu's servers. The first --go needs the internet."
 else
     echo "   would run: mirror-upstreams"
 fi
