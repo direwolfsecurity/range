@@ -66,13 +66,13 @@ REPO_DIR="${REPO_DIR:-$(cd "$HERE/.." && pwd)}"
 # The boxes: read the BOXES lines from core.conf into small tables.
 # ---------------------------------------------------------------------------
 # Every job this script knows. The order here is the build order.
-KNOWN=(root-a root-b resolver rdns ca check whois geoip mqtt syslog control)
+KNOWN=(root-a root-b resolver rdns ca check whois geoip mqtt mirror syslog control)
 
-declare -A ID IP NET CORES MEM DISK
+declare -A ID IP NET CORES MEM DISK STORE
 NAMES=()
 for line in "${BOXES[@]}"; do
-    read -r name id ip net cores mem disk extra <<< "$line"
-    [[ -n "${disk:-}" && -z "${extra:-}" ]] || die "core.conf: this BOXES line needs exactly 7 fields: $line"
+    read -r name id ip net cores mem disk store extra <<< "$line"
+    [[ -n "${disk:-}" && -z "${extra:-}" ]] || die "core.conf: this BOXES line needs 7 fields (8 with a storage): $line"
     [[ " ${KNOWN[*]} " == *" $name "* ]] || die "core.conf: '$name' is not a job I know. Use one of: ${KNOWN[*]}"
     [[ "$id" =~ ^[0-9]+$ ]] || die "core.conf: '$id' is not a container ID ($name)"
     [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "core.conf: '$ip' is not an address ($name)"
@@ -80,6 +80,7 @@ for line in "${BOXES[@]}"; do
     [[ -z "${ID[$name]:-}" ]] || die "core.conf: '$name' is listed twice"
     ID[$name]="$id"; IP[$name]="$ip"; NET[$name]="$net"
     CORES[$name]="$cores"; MEM[$name]="$mem"; DISK[$name]="$disk"
+    STORE[$name]="${store:-$STORAGE}"      # an 8th field puts this box's disk somewhere else
 done
 for name in "${KNOWN[@]}"; do
     [[ -n "${ID[$name]:-}" ]] && NAMES+=("$name")
@@ -113,6 +114,7 @@ folders_for() {
         whois)   echo "assets/grey/whois network/registry" ;;
         geoip)   echo "assets/grey/geoip network/registry" ;;
         mqtt)    echo "assets/grey/mqtt" ;;
+        mirror)  echo "assets/grey/mirrors" ;;
         syslog)  echo "assets/white/syslog" ;;
         control) echo "assets/white/control network/registry assets/white/core-check" ;;
     esac
@@ -127,6 +129,7 @@ asset_dir() {
         whois)   echo "$DEST_DIR/assets/grey/whois" ;;
         geoip)   echo "$DEST_DIR/assets/grey/geoip" ;;
         mqtt)    echo "$DEST_DIR/assets/grey/mqtt" ;;
+        mirror)  echo "$DEST_DIR/assets/grey/mirrors" ;;
         syslog)  echo "$DEST_DIR/assets/white/syslog" ;;
         control) echo "$DEST_DIR/assets/white/control" ;;
         *)       echo "$DEST_DIR/assets/grey/root-dns" ;;
@@ -296,6 +299,16 @@ step_preflight() {
         fi
         printf '   %-9s %-5s %-15s %-6s %s\n' "$name" "$id" "${IP[$name]}" "${NET[$name]}" "$where"
     done
+
+    # Every storage a NEW container will go on must exist on this host (Datacenter > Storage, the ID column).
+    local store
+    for name in "${NAMES[@]}"; do
+        wanted "$name" || continue
+        ct_exists "${ID[$name]}" && continue
+        store="${STORE[$name]}"
+        pvesm status --storage "$store" >/dev/null 2>&1 \
+            || die "$name: no storage called '$store' on this host. 'pvesm status' lists them. Fix it in core.conf."
+    done
 }
 
 ensure_template() {
@@ -384,7 +397,7 @@ step_create() {
         local args=("$id" "$TEMPLATE"
             --hostname "$name" --unprivileged 1 --features nesting=1 --onboot 1
             --cores "${CORES[$name]}" --memory "${MEM[$name]}" --swap 512
-            --rootfs "$STORAGE:${DISK[$name]}"
+            --rootfs "${STORE[$name]}:${DISK[$name]}"
             --net0 "name=eth0,bridge=$BRIDGE,tag=$vlan,ip=${IP[$name]}/$prefix,gw=$gw"
             --nameserver "$(range_dns_for "$name")")
         [[ -n "$ADMIN_KEYS" ]] && args+=(--ssh-public-keys "$ADMIN_KEYS")
@@ -531,7 +544,7 @@ set_control_targets() {
 step_servers() {
     say "The other servers: each one's install.sh --go"
     local name
-    for name in rdns ca check whois geoip mqtt syslog control; do
+    for name in rdns ca check whois geoip mqtt mirror syslog control; do
         wanted "$name" || continue
         info "--- $name"
         internet_dns_on "$name"
@@ -581,7 +594,7 @@ step_names() {
     say "Names on the registrar (root-a)"
     has root-a || die "root-a is needed for names"
     local name
-    for name in rdns check whois geoip; do
+    for name in rdns check whois geoip mirror; do
         wanted "$name" && run_printed_registrar_lines "$name"
     done
     wanted ca     && register add-a ca.lab "${IP[ca]}"
@@ -711,7 +724,7 @@ step_check() {
             CHECK_FAILS=$((CHECK_FAILS + 1))
         fi
     done
-    for name in rdns ca check whois geoip mqtt syslog control; do
+    for name in rdns ca check whois geoip mqtt mirror syslog control; do
         wanted "$name" || continue
         LOGGED_SOFT=1
         logged "$name" in_dir "$name" "$(asset_dir "$name")" bash install.sh --check || {

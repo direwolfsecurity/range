@@ -18,8 +18,8 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | `push` | Copies each box's folders from the repo on the Proxmox host into the box (`/opt/direwolf/range`). No `git clone` in the boxes. |
 | `roots` | root-a, then root-b: `setup-root-dns.sh`, then the registrar. |
 | `resolver` | The range resolver (Unbound, our root hints, answers the range networks). |
-| `servers` | reverse DNS, ca, check, whois, geoip, mqtt, syslog, control: each one's `install.sh --go`. |
-| `names` | Registers every name on the registrar on root-a (`ca.lab`, `check.lab`, `whois.lab`, the `arpa` hand-off, the made-up ISPs, the real-world names check.lab answers, `maps.lab`, `time.lab` ...). |
+| `servers` | reverse DNS, ca, check, whois, geoip, mqtt, mirror, syslog, control: each one's `install.sh --go`. |
+| `names` | Registers every name on the registrar on root-a (`ca.lab`, `check.lab`, `whois.lab`, `mirror.lab`, the `arpa` hand-off, the made-up ISPs, the real-world names check.lab answers, `maps.lab`, `time.lab` ...). |
 | `keys` | Adds greyctl's SSH key on root-a, rdns, whois, geoip and mqtt, locked to one command each. |
 | `tls` | Makes greyctl's HTTPS certificate on ca.lab and puts it on control. |
 | `check` | Each box: DNS and its `install.sh --check`. Then `greyctl status` and `core-check` (run from control). |
@@ -108,8 +108,10 @@ bash build-core.sh --go --from servers --only whois
 
 ## Settings: `core.conf`
 
-One line per box: name, container ID, address, network, cores, memory, disk. The defaults are the range plan
-(root-a 100, ca 101, check 103, root-b 104, resolver 105, rdns 106, whois 107, geoip 108, control 110, mqtt 111).
+One line per box: name, container ID, address, network, cores, memory, disk, and an optional storage. The defaults
+are the range plan (root-a 100, ca 101, check 103, root-b 104, resolver 105, rdns 106, whois 107, geoip 108,
+control 110, mqtt 111, mirror 113). The storage puts one box's disk somewhere other than `STORAGE`: the mirror's
+200 GB disk goes on `rangedata`, the big thin pool (`pvesm status` lists the storage names on the host).
 Put a `#` in front of a line to leave a box out. Also there: the template, the storage, the bridge, the VLANs and
 gateways, and the two DNS servers.
 

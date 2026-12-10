@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# mirror-warm - fills mirror.lab ahead of time, while the internet is there.
+#
+# For each release in WARM_RELEASES it makes a small, private apt setup (nothing on this server
+# changes), points it at this mirror, runs "apt-get update" and then downloads the newest version
+# of every package in warm-packages.txt, plus everything those packages need.
+# The downloads go THROUGH the mirror, so the mirror keeps a copy. The private copies are then
+# deleted, so the disk holds each file once.
+#
+# Usage:
+#   sudo mirror-warm                     every release and architecture in the settings
+#   sudo mirror-warm noble               only 24.04
+#   sudo mirror-warm resolute            only 26.04
+#
+# Installed by install.sh in /usr/local/sbin. Runs every night when WARM_NIGHTLY="yes".
+# Settings: /etc/direwolf-mirror/settings. Package list: /etc/direwolf-mirror/warm-packages.txt.
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+set -euo pipefail
+
+SETTINGS="/etc/direwolf-mirror/settings"
+LIST="/etc/direwolf-mirror/warm-packages.txt"
+WORK="/var/lib/direwolf-mirror/warm"
+KEYRING="/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+
+WARM_RELEASES="noble resolute"
+WARM_ARCHES="amd64"
+if [[ -f "$SETTINGS" ]]; then
+    while IFS='=' read -r key value; do
+        case "$key" in
+            WARM_RELEASES|WARM_ARCHES) printf -v "$key" '%s' "$value" ;;
+        esac
+    done < "$SETTINGS"
+fi
+[[ $# -gt 0 ]] && WARM_RELEASES="$*"
+
+[[ -f "$LIST" ]]    || { echo "mirror-warm: no package list at $LIST (run install.sh --go)." >&2; exit 1; }
+[[ -f "$KEYRING" ]] || { echo "mirror-warm: no Ubuntu keyring at $KEYRING (apt install ubuntu-keyring)." >&2; exit 1; }
+
+# The package names from the list, comments and blank lines left out.
+read -r -a PACKAGES <<< "$(sed 's/#.*//' "$LIST" | tr -s '[:space:]' ' ')"
+(( ${#PACKAGES[@]} > 0 )) || { echo "mirror-warm: the package list is empty."; exit 0; }
+
+FAILED=0
+
+warm_one() {   # $1 release (noble), $2 architecture (amd64)
+    local release="$1" arch="$2" root path
+    root="$WORK/$release-$arch"
+    # amd64 and i386 live in /ubuntu; every other architecture (arm64 ...) in /ubuntu-ports.
+    case "$arch" in
+        amd64|i386) path="ubuntu" ;;
+        *)          path="ubuntu-ports" ;;
+    esac
+
+    echo
+    echo "== $release ($arch): http://127.0.0.1/$path"
+    mkdir -p "$root/etc/apt/apt.conf.d" "$root/etc/apt/preferences.d" "$root/etc/apt/sources.list.d" \
+             "$root/var/lib/apt/lists/partial" "$root/var/cache/apt/archives/partial" "$root/var/lib/dpkg"
+    : > "$root/var/lib/dpkg/status"        # an empty list of installed packages: download EVERYTHING needed
+    cat > "$root/etc/apt/sources.list.d/ubuntu.sources" <<EOF
+Types: deb
+URIs: http://127.0.0.1/$path
+Suites: $release $release-updates $release-backports $release-security
+Components: main restricted universe multiverse
+Signed-By: $KEYRING
+EOF
+    # Ubuntu servers also fetch the command-not-found lists during "apt update". Warm those too.
+    if [[ -f /etc/apt/apt.conf.d/50command-not-found ]]; then
+        cp /etc/apt/apt.conf.d/50command-not-found "$root/etc/apt/apt.conf.d/"
+    fi
+
+    # A private apt setup. APT_CONFIG points apt at this file instead of /etc/apt, so this
+    # server's own package lists and installed packages are never touched.
+    cat > "$root/apt.conf" <<EOF
+Dir::Etc "$root/etc/apt";
+Dir::Etc::main "$root/etc/apt/apt.conf";
+Dir::Etc::sourcelist "/dev/null";
+Dir::Etc::sourceparts "$root/etc/apt/sources.list.d";
+Dir::Etc::parts "$root/etc/apt/apt.conf.d";
+Dir::Etc::preferencesparts "$root/etc/apt/preferences.d";
+Dir::State "$root/var/lib/apt";
+Dir::State::status "$root/var/lib/dpkg/status";
+Dir::Cache "$root/var/cache/apt";
+APT::Architecture "$arch";
+APT::Architectures "$arch";
+Acquire::http::Proxy "DIRECT";
+Debug::NoLocking "1";
+EOF
+    export APT_CONFIG="$root/apt.conf"
+
+    if ! apt-get -q update; then
+        echo "   apt-get update failed for $release ($arch). Is the internet there? Is nginx running?"
+        FAILED=$((FAILED + 1))
+        return
+    fi
+
+    # Keep only the names this release has. A missing one is a note, not an error.
+    local -a have=() missing=()
+    local p
+    for p in "${PACKAGES[@]}"; do
+        if apt-cache show --no-all-versions "$p" >/dev/null 2>&1; then
+            have+=("$p")
+        else
+            missing+=("$p")
+        fi
+    done
+    (( ${#missing[@]} == 0 )) || echo "   not in $release ($arch), skipped: ${missing[*]}"
+
+    # All at once first (fast). If apt can't put them all on one machine (two packages that
+    # conflict), do them one by one instead.
+    if ! apt-get -q -y --download-only install "${have[@]}" >/dev/null 2>&1; then
+        echo "   these packages can't all go on one machine; downloading them one at a time"
+        for p in "${have[@]}"; do
+            apt-get -q -y --download-only install "$p" >/dev/null 2>&1 \
+                || echo "   could not download $p and what it needs"
+        done
+    fi
+    local count size
+    count="$(find "$root/var/cache/apt/archives" -maxdepth 1 -name '*.deb' | wc -l)"
+    size="$(du -sh "$root/var/cache/apt/archives" 2>/dev/null | cut -f1)"
+    echo "   ok: $count package files ($size) went through the mirror"
+    # The mirror has its own copy now. Delete this one so the disk holds each file once.
+    apt-get clean
+}
+
+for release in $WARM_RELEASES; do
+    for arch in $WARM_ARCHES; do
+        warm_one "$release" "$arch"
+    done
+done
+
+echo
+if (( FAILED > 0 )); then
+    echo "mirror-warm: $FAILED release(s) failed (see above)."
+    exit 1
+fi
+echo "mirror-warm: done."

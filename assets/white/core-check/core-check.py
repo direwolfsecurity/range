@@ -56,6 +56,7 @@ ROOT_B_IP = "172.16.11.12"         # root DNS secondary
 RDNS_IP = "172.16.11.13"           # reverse DNS (a.in-addr-servers.arpa)
 CA_IP = "172.16.11.20"             # ca.lab
 CHECK_IP = "172.16.11.30"          # check.lab
+MIRROR_IP = "172.16.11.40"         # mirror.lab (Ubuntu packages, assets/grey/mirrors)
 WHOIS_IP = "172.16.11.43"          # whois.lab
 GEOIP_IP = "172.16.11.50"          # geoip.lab
 MAPS_IP = "172.16.11.60"           # maps.lab (offline map tiles)
@@ -76,6 +77,7 @@ WHOIS_NAME = "whois.lab"
 GEOIP_NAME = "geoip.lab"
 MAPS_NAME = "maps.lab"
 MQTT_NAME = "mqtt.lab"
+MIRROR_NAME = "mirror.lab"
 SYSLOG_NAME = "syslog.lab"
 NTP_NAME = "time.lab"
 
@@ -124,6 +126,11 @@ CHECK_PAGES = [
     ("network-test.debian.org", "/nm", 200, "NetworkManager is online"),
     ("fedoraproject.org", "/static/hotspot.txt", 200, "OK"),
 ]
+
+# Real Ubuntu package server names that the range answers with mirror.lab (check.lab's names.conf).
+# us.archive.ubuntu.com stands in for every country mirror (*.archive.ubuntu.com).
+WELL_KNOWN_MIRROR_NAMES = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+                           "us.archive.ubuntu.com"]
 
 # Real whois server names that the range answers with whois.lab.
 WELL_KNOWN_WHOIS_NAMES = ["whois.arin.net", "whois.ripe.net", "whois.iana.org"]
@@ -814,6 +821,50 @@ def test_mqtt(asset: Asset) -> list[Check]:
     return checks
 
 
+# ---- Ubuntu package mirror -------------------------------------------------------
+def test_mirror(asset: Asset) -> list[Check]:
+    checks: list[Check] = []
+
+    def name():
+        got = lookup_a(MIRROR_NAME)
+        if MIRROR_IP in got:
+            return "ok", f"{MIRROR_NAME} -> {MIRROR_IP}"
+        if not got:
+            return "warn", (f"{MIRROR_NAME} is not registered yet. On mirror: install.sh --registrar "
+                            "shows the command for root-a")
+        return "fail", f"{MIRROR_NAME} -> {', '.join(got)} (want {MIRROR_IP})"
+
+    def names():
+        wrong = [n for n in WELL_KNOWN_MIRROR_NAMES if MIRROR_IP not in lookup_a(n)]
+        good = len(WELL_KNOWN_MIRROR_NAMES) - len(wrong)
+        if not wrong:
+            return "ok", f"{good}/{len(WELL_KNOWN_MIRROR_NAMES)} Ubuntu names lead here"
+        return "fail", (f"{good}/{len(WELL_KNOWN_MIRROR_NAMES)}; wrong: " + ", ".join(wrong[:2]) +
+                        " (names.conf on check.lab)")
+
+    def release(host: str, path: str, what: str):
+        def test():
+            start = time.monotonic()
+            reply = http_get(MIRROR_IP, host, path, max_bytes=400_000)
+            if host == "archive.ubuntu.com":
+                asset.ms = (time.monotonic() - start) * 1000
+            signed = reply.body.startswith(b"-----BEGIN PGP SIGNED MESSAGE-----")
+            if reply.status == 200 and signed and b"Origin: Ubuntu" in reply.body:
+                return "ok", f"{what}: signed package list"
+            if reply.status == 502:
+                return "fail", f"{what}: 502, not in the copy yet and Ubuntu can't be reached"
+            return "fail", f"{what}: {path} -> {reply.status}"
+        return test
+
+    run("name", name, checks)
+    run("Ubuntu names", names, checks)
+    run("24.04 (PC)", release("archive.ubuntu.com", "/ubuntu/dists/noble/InRelease", "24.04"), checks)
+    run("26.04 security", release("security.ubuntu.com", "/ubuntu/dists/resolute-security/InRelease",
+                                  "26.04 security"), checks)
+    run("Pi (arm64)", release("ports.ubuntu.com", "/ubuntu-ports/dists/noble/InRelease", "arm64"), checks)
+    return checks
+
+
 # ---- config backups (Oxidized) -------------------------------------------------
 def age_words(iso: str | None) -> str:
     """ "2026-11-29T23:56:42Z" -> "12 min ago" """
@@ -1093,6 +1144,7 @@ def all_assets() -> list[Asset]:
         Asset(GEOIP_NAME, GEOIP_IP, "GeoIP databases", 80, test_geoip),
         Asset(MAPS_NAME, MAPS_IP, "offline map tiles", 80, test_maps),
         Asset(MQTT_NAME, MQTT_IP, "city message broker", 1883, test_mqtt),
+        Asset(MIRROR_NAME, MIRROR_IP, "Ubuntu packages (apt)", 80, test_mirror),
         Asset(NTP_NAME, NTP_IP, "GPS time server (NTP)", NTP_PORT, test_ntp),
         Asset("oxidized", OXIDIZED_IP, "config backups (white)", 80, test_oxidized),
         Asset("greyctl", CONTROL_IP, "range control (white)", CONTROL_PORT, test_control),

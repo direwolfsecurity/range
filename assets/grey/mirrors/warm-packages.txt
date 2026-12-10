@@ -1,0 +1,38 @@
+# warm-packages.txt - packages the mirror downloads ahead of time (install.sh --warm, and nightly).
+# Everything each package needs comes too. One or more names per line; # starts a comment.
+# A name that a release does not have is skipped with a note, never an error.
+#
+# Any other package still works: the first box that asks for it waits while the mirror gets it
+# from Ubuntu, and every box after that gets the copy. That only works while the internet is there.
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+# ---- What a fresh Ubuntu server has, so "apt upgrade" works on a stock install ----
+ubuntu-server ubuntu-minimal ubuntu-standard
+linux-generic
+cloud-init qemu-guest-agent
+
+# ---- Everyday tools ----
+curl wget git vim nano tmux htop tree jq unzip zip rsync
+bind9-dnsutils net-tools iputils-ping traceroute whois
+build-essential python3-pip python3-venv
+
+# ---- Network and security labs ----
+tcpdump tshark nmap netcat-openbsd socat
+ufw fail2ban auditd aide
+openssh-server
+
+# ---- Servers students build ----
+nginx apache2 libapache2-mod-php php php-fpm php-mysql
+bind9 unbound isc-dhcp-server kea-dhcp4-server
+mariadb-server postgresql
+vsftpd samba
+postfix dovecot-imapd
+mosquitto mosquitto-clients
+certbot python3-certbot-nginx python3-certbot-apache
+
+# ---- Raspberry Pi 4 and 5 running Ubuntu (arm64 only; on amd64 these are skipped with a note) ----
+linux-raspi linux-firmware-raspi
+
+# ---- Desktop (only if you run Ubuntu desktops on the range; it is big) ----
+# ubuntu-desktop-minimal
