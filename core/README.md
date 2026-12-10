@@ -110,7 +110,7 @@ bash build-core.sh --go --from servers --only whois
 
 One line per box: name, container ID, address, network, cores, memory, disk, and an optional storage. The defaults
 are the range plan (root-a 100, ca 101, check 103, root-b 104, resolver 105, rdns 106, whois 107, geoip 108,
-control 110, mqtt 111, mirror 113). The storage puts one box's disk somewhere other than `STORAGE`: the mirror's
+control 110, mqtt 111, mirror 115). The storage puts one box's disk somewhere other than `STORAGE`: the mirror's
 200 GB disk goes on `rangedata`, the big thin pool (`pvesm status` lists the storage names on the host).
 Put a `#` in front of a line to leave a box out. Also there: the template, the storage, the bridge, the VLANs and
 gateways, and the two DNS servers.
