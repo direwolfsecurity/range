@@ -4,3 +4,13 @@
 core,172.16.12.254,ios,core
 edge-1,192.168.31.1,ios,edge
 edge-2,192.168.32.1,ios,edge
+# Team routers (network/devices/team-router/). Uncomment a line once that router is cabled and built.
+# Name = rt-<seat>, address = 172.31.<seat>.2. rt-114 is the instructor pod on the core.
+# rt-114,172.31.114.2,ios,teamrouter
+# rt-101,172.31.101.2,ios,teamrouter
+# rt-103,172.31.103.2,ios,teamrouter
+# rt-105,172.31.105.2,ios,teamrouter
+# rt-107,172.31.107.2,ios,teamrouter
+# rt-201,172.31.201.2,ios,teamrouter
+# rt-203,172.31.203.2,ios,teamrouter
+# rt-205,172.31.205.2,ios,teamrouter
