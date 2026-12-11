@@ -49,6 +49,8 @@ vlan 410
  name TARGETS-A
 vlan 420
  name TARGETS-B
+vlan 350
+ name INSTRUCTOR-RT
 vlan 999
  name PARKED
 !
@@ -108,6 +110,13 @@ interface FastEthernet1/0/48
  switchport mode access
  switchport access vlan 320
 !
+! ---- Instructor router RT-114 (team-router/) ----
+interface FastEthernet1/0/46
+ description INSTRUCTOR RT-114 Fa0/0
+ switchport mode access
+ switchport access vlan 350
+ spanning-tree portfast
+!
 ! ---- Trunk to the grey/white Proxmox host (pve5, 2nd NIC) ----
 interface FastEthernet1/0/45
  description pve5 NIC2 trunk
@@ -123,7 +132,7 @@ interface range GigabitEthernet1/0/1 - 2
  shutdown
 !
 ! ---- Unused ports: parked and shut ----
-interface range FastEthernet1/0/29 , FastEthernet1/0/31 - 35 , FastEthernet1/0/41 - 44 , FastEthernet1/0/46
+interface range FastEthernet1/0/29 , FastEthernet1/0/31 - 35 , FastEthernet1/0/41 - 44
  description unused
  switchport mode access
  switchport access vlan 999
@@ -175,6 +184,10 @@ interface Vlan420
  description TARGETS-B
  ip address 192.168.220.254 255.255.255.0
  no ip redirects
+interface Vlan350
+ description ISP link to RT-114 (instructor network 192.168.114.0/24)
+ ip address 172.31.114.1 255.255.255.252
+ no ip redirects
 !
 ! ---- Routing: OSPF to the edges, default route out the uplink ----
 router ospf 1
@@ -189,6 +202,7 @@ router ospf 1
 !
 ip classless
 ip route 0.0.0.0 0.0.0.0 192.168.33.1 name OUTSIDE-GW
+ip route 192.168.114.0 255.255.255.0 172.31.114.2 name RT-114
 ! Optional: a route to your own management network, if it is not behind the default route.
 ! ip route <MGMT_NET> <MGMT_MASK> 192.168.33.1
 !

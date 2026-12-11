@@ -42,7 +42,7 @@ interface FastEthernet1/0
 ! ---- Switch module: one port per seat firewall (outside interface, Eth1/1) ----
 ! Seat 1-NN uses VLAN 1NN and network 192.168.1NN.0/24.
 interface FastEthernet1/1
- description SEAT 1-01 Firepower Eth1/1 (active)
+ description RT-101 Fa0/0 (team router for 192.168.101.0/24)
  switchport mode access
  switchport access vlan 101
  spanning-tree portfast
@@ -52,7 +52,7 @@ interface FastEthernet1/2
  switchport access vlan 102
  spanning-tree portfast
 interface FastEthernet1/3
- description SEAT 1-03 Firepower Eth1/1 (active)
+ description RT-103 Fa0/0 (team router for 192.168.103.0/24)
  switchport mode access
  switchport access vlan 103
  spanning-tree portfast
@@ -62,7 +62,7 @@ interface FastEthernet1/4
  switchport access vlan 104
  spanning-tree portfast
 interface FastEthernet1/5
- description SEAT 1-05 Firepower Eth1/1 (active)
+ description RT-105 Fa0/0 (team router for 192.168.105.0/24)
  switchport mode access
  switchport access vlan 105
  spanning-tree portfast
@@ -72,7 +72,7 @@ interface FastEthernet1/6
  switchport access vlan 106
  spanning-tree portfast
 interface FastEthernet1/7
- description SEAT 1-07 Firepower Eth1/1 (active)
+ description RT-107 Fa0/0 (team router for 192.168.107.0/24)
  switchport mode access
  switchport access vlan 107
  spanning-tree portfast
@@ -107,10 +107,11 @@ interface FastEthernet1/13
  switchport access vlan 113
  spanning-tree portfast
 interface FastEthernet1/14
- description SEAT 1-14 Firepower Eth1/1 (instructor demo pod)
+ description 192.168.114.0/24 moved to the CORE (RT-114)
  switchport mode access
  switchport access vlan 114
  spanning-tree portfast
+ shutdown
 interface FastEthernet1/15
  description SEAT 1-15 Firepower Eth1/1 (spare, no seat)
  switchport mode access
@@ -127,32 +128,32 @@ interface Vlan310
  ip address 192.168.31.1 255.255.255.0
  no ip redirects
 interface Vlan101
- description SEAT 1-01 outside
- ip address 192.168.101.254 255.255.255.0
+ description ISP link to RT-101 (192.168.101.0/24 is behind it)
+ ip address 172.31.101.1 255.255.255.252
  no ip redirects
 interface Vlan102
  description SEAT 1-02 outside
  ip address 192.168.102.254 255.255.255.0
  no ip redirects
 interface Vlan103
- description SEAT 1-03 outside
- ip address 192.168.103.254 255.255.255.0
+ description ISP link to RT-103 (192.168.103.0/24 is behind it)
+ ip address 172.31.103.1 255.255.255.252
  no ip redirects
 interface Vlan104
  description SEAT 1-04 outside
  ip address 192.168.104.254 255.255.255.0
  no ip redirects
 interface Vlan105
- description SEAT 1-05 outside
- ip address 192.168.105.254 255.255.255.0
+ description ISP link to RT-105 (192.168.105.0/24 is behind it)
+ ip address 172.31.105.1 255.255.255.252
  no ip redirects
 interface Vlan106
  description SEAT 1-06 outside
  ip address 192.168.106.254 255.255.255.0
  no ip redirects
 interface Vlan107
- description SEAT 1-07 outside
- ip address 192.168.107.254 255.255.255.0
+ description ISP link to RT-107 (192.168.107.0/24 is behind it)
+ ip address 172.31.107.1 255.255.255.252
  no ip redirects
 interface Vlan108
  description SEAT 1-08 outside
@@ -179,9 +180,10 @@ interface Vlan113
  ip address 192.168.113.254 255.255.255.0
  no ip redirects
 interface Vlan114
- description SEAT 1-14 outside
+ description 192.168.114.0/24 moved to the CORE (RT-114)
  ip address 192.168.114.254 255.255.255.0
  no ip redirects
+ shutdown
 interface Vlan115
  description SEAT 1-15 outside
  ip address 192.168.115.254 255.255.255.0
@@ -194,8 +196,18 @@ router ospf 1
  passive-interface default
  no passive-interface Vlan310
  network 192.168.0.0 0.0.255.255 area 0
+ network 172.31.0.0 0.0.255.255 area 0
+ redistribute static subnets route-map TEAM-ROUTER-SEATS
 !
 ip route 0.0.0.0 0.0.0.0 192.168.31.254 name CORE
+! ---- Team routers: each network below lives behind its own 2811 (team-router/) ----
+ip route 192.168.101.0 255.255.255.0 172.31.101.2 name RT-101
+ip route 192.168.103.0 255.255.255.0 172.31.103.2 name RT-103
+ip route 192.168.105.0 255.255.255.0 172.31.105.2 name RT-105
+ip route 192.168.107.0 255.255.255.0 172.31.107.2 name RT-107
+ip prefix-list SEAT-NETS seq 5 permit 192.168.0.0/16 ge 24 le 24
+route-map TEAM-ROUTER-SEATS permit 10
+ match ip address prefix-list SEAT-NETS
 !
 ! ---- Who may SSH to this router ----
 ip access-list standard MGMT-ONLY

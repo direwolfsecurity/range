@@ -36,6 +36,18 @@ Team routers go in front of these outside networks, four on EDGE-1 (the bigger s
 They are cabled and built from day 1, so the edges never change during the year. When pairs merge into teams, each
 team keeps a company on one of these networks, so nothing is recabled.
 
+## Ready-to-paste files (this classroom)
+
+| File | What |
+|---|---|
+| `routers/RT-101.txt` ... `routers/RT-205.txt`, `routers/RT-114.txt` | One starting config per router, addresses filled in. Only the secrets and the instructor laptop are left to fill. |
+| `../edge-1/CHANGE-team-routers.txt` | EDGE-1: Part A once, then one block per network (101, 103, 105, 107), then the 114 move |
+| `../edge-2/CHANGE-team-routers.txt` | EDGE-2: Part A once, then one block per network (201, 203, 205) |
+| `../core/CHANGE-instructor-router.txt` | CORE: VLAN 350, Fa1/0/46 and the route for 192.168.114.0/24 |
+
+`EDGE-1.txt`, `EDGE-2.txt` and `CORE.txt` already show the finished state, for a rebuild from scratch.
+Do one network at a time: build its router, paste its edge block, cable it, `clear arp outside` on the Firepower.
+
 ## Addresses
 
 Every team router gets a /30 "ISP link" with the seat number in it.

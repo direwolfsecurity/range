@@ -1,0 +1,50 @@
+! EDGE-2: changes for the team routers. Paste from the console or an SSH session (conf t).
+! Dire Wolf Security range  |  GPL-3.0
+!
+! ORDER, one network at a time (a network is offline from Part B until its router is cabled):
+!   1. Build the router from team-router/routers/RT-<net>.txt and check it (team-router/README.md).
+!   2. Paste Part A here (once; safe to paste again).
+!   3. Paste that network's Part B block, then cable: edge port -> router Fa0/0, router Fa0/1 -> Firepower Eth1/1.
+!   4. On the Firepower: clear arp outside
+!   5. write memory (here and on the router).
+!
+! ==== Part A: once ====
+ip prefix-list SEAT-NETS seq 5 permit 192.168.0.0/16 ge 24 le 24
+route-map TEAM-ROUTER-SEATS permit 10
+ match ip address prefix-list SEAT-NETS
+router ospf 1
+ network 172.31.0.0 0.0.255.255 area 0
+ redistribute static subnets route-map TEAM-ROUTER-SEATS
+!
+! ==== Part B: 192.168.201.0/24 behind RT-201 ====
+interface FastEthernet1/1
+ description RT-201 Fa0/0 (team router for 192.168.201.0/24)
+interface Vlan201
+ description ISP link to RT-201
+ ip address 172.31.201.1 255.255.255.252
+ip route 192.168.201.0 255.255.255.0 172.31.201.2 name RT-201
+!
+! ==== Part B: 192.168.203.0/24 behind RT-203 ====
+interface FastEthernet1/3
+ description RT-203 Fa0/0 (team router for 192.168.203.0/24)
+interface Vlan203
+ description ISP link to RT-203
+ ip address 172.31.203.1 255.255.255.252
+ip route 192.168.203.0 255.255.255.0 172.31.203.2 name RT-203
+!
+! ==== Part B: 192.168.205.0/24 behind RT-205 ====
+interface FastEthernet1/5
+ description RT-205 Fa0/0 (team router for 192.168.205.0/24)
+interface Vlan205
+ description ISP link to RT-205
+ ip address 172.31.205.1 255.255.255.252
+ip route 192.168.205.0 255.255.255.0 172.31.205.2 name RT-205
+!
+end
+
+! ==== Undo for one network (Firepower straight into the edge port again) ====
+! no ip route 192.168.N.0 255.255.255.0 172.31.N.2
+! interface VlanN
+!  description outside 192.168.N.0/24
+!  ip address 192.168.N.254 255.255.255.0
+
