@@ -1,0 +1,33 @@
+! CORE: the instructor router RT-114 plugs straight into the core.
+! Dire Wolf Security range  |  GPL-3.0
+! Before pasting: `show interfaces status` and check Fa1/0/46 is free (it is "unused" in CORE.txt).
+! The core needs nothing for the seven team routers: it learns their networks from the edges by OSPF.
+!
+! ORDER: build RT-114 (team-router/routers/RT-114.txt), paste this, cable core Fa1/0/46 -> RT-114 Fa0/0 and
+! RT-114 Fa0/1 -> the instructor Firepower Eth1/1, then the 114 block in edge-1/CHANGE-team-routers.txt,
+! then `clear arp outside` on the Firepower and `write memory` everywhere.
+!
+vlan 350
+ name INSTRUCTOR-RT
+interface FastEthernet1/0/46
+ description INSTRUCTOR RT-114 Fa0/0
+ switchport mode access
+ switchport access vlan 350
+ spanning-tree portfast
+ no shutdown
+interface Vlan350
+ description ISP link to RT-114 (instructor network 192.168.114.0/24)
+ ip address 172.31.114.1 255.255.255.252
+ no ip redirects
+ no shutdown
+ip route 192.168.114.0 255.255.255.0 172.31.114.2 name RT-114
+end
+
+! ==== Undo ====
+! no ip route 192.168.114.0 255.255.255.0 172.31.114.2
+! interface Vlan350
+!  shutdown
+! interface FastEthernet1/0/46
+!  description unused
+!  switchport access vlan 999
+!  shutdown

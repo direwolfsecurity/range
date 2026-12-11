@@ -1,0 +1,82 @@
+! RT-103  --  team router for 192.168.103.0/24. Cisco 2811, IOS 12.4(24)T3 (c2800nm-advipservicesk9)
+! Dire Wolf Security range  |  GPL-3.0
+! Sits between EDGE-1 and Firepower 103:  EDGE-1 --Fa0/0-- RT-103 --Fa0/1-- Firepower Eth1/1
+! The Firepower keeps its address and its gateway (192.168.103.254 is now this router).
+!
+! Fill in before loading:
+!   <ENABLE_SECRET>  <ADMIN_SECRET>  from your password manager. Never commit them.
+!   <INSTRUCTOR_IP>  the instructor laptop
+! Load it from the CONSOLE on a router with no config (see README.md, "Build one router").
+!
+hostname RT-103
+service timestamps debug datetime msec
+service timestamps log datetime msec
+service password-encryption
+enable secret <ENABLE_SECRET>
+username dwadmin privilege 15 secret <ADMIN_SECRET>
+no aaa new-model
+ip cef
+no ip source-route
+no ip domain-lookup
+ip domain-name range.lab
+no ip http server
+no ip http secure-server
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+login block-for 120 attempts 5 within 60
+no cdp run
+!
+! ---- The ISP link: a /30 to EDGE-1 ----
+interface FastEthernet0/0
+ description UPLINK to EDGE-1 Fa1/3 (ISP link 172.31.103.0/30)
+ ip address 172.31.103.2 255.255.255.252
+ no ip redirects
+ no ip proxy-arp
+ no shutdown
+!
+! ---- The customer side: Firepower 103's outside network ----
+interface FastEthernet0/1
+ description Firepower 103 Eth1/1 (outside, 192.168.103.0/24)
+ ip address 192.168.103.254 255.255.255.0
+ no ip redirects
+ no ip proxy-arp
+ no shutdown
+!
+! ---- Routing: everything else is up the ISP link. No OSPF on team routers (see README.md) ----
+ip route 0.0.0.0 0.0.0.0 172.31.103.1 name EDGE-1
+!
+! ---- Who may SSH to this router. Unlock day adds 192.168.103.0/24 (README.md) ----
+ip access-list standard MGMT-ONLY
+ remark who may SSH to this device
+ permit host <INSTRUCTOR_IP>
+ permit 172.16.12.0 0.0.0.255
+ permit 172.16.11.0 0.0.0.255
+ deny   any log
+!
+! ---- Logs and time ----
+logging trap informational
+logging source-interface FastEthernet0/0
+logging 172.16.12.30
+ntp server 172.16.11.123
+!
+banner motd ^
+RT-103: Dire Wolf Security range. Authorized users only.
+This router belongs to the instructor until your team reaches it on the ladder.
+^
+!
+line con 0
+ exec-timeout 10 0
+ logging synchronous
+ login local
+line aux 0
+ no exec
+ transport input none
+ transport output none
+line vty 0 15
+ access-class MGMT-ONLY in
+ exec-timeout 15 0
+ login local
+ transport input ssh
+!
+end

@@ -42,7 +42,7 @@ interface FastEthernet1/0
 ! ---- Switch module: one port per seat firewall (outside interface, Eth1/1) ----
 ! Seat 2-NN uses VLAN 2NN and network 192.168.2NN.0/24.
 interface FastEthernet1/1
- description SEAT 2-01 Firepower Eth1/1 (active)
+ description RT-201 Fa0/0 (team router for 192.168.201.0/24)
  switchport mode access
  switchport access vlan 201
  spanning-tree portfast
@@ -52,7 +52,7 @@ interface FastEthernet1/2
  switchport access vlan 202
  spanning-tree portfast
 interface FastEthernet1/3
- description SEAT 2-03 Firepower Eth1/1 (active)
+ description RT-203 Fa0/0 (team router for 192.168.203.0/24)
  switchport mode access
  switchport access vlan 203
  spanning-tree portfast
@@ -62,7 +62,7 @@ interface FastEthernet1/4
  switchport access vlan 204
  spanning-tree portfast
 interface FastEthernet1/5
- description SEAT 2-05 Firepower Eth1/1 (active)
+ description RT-205 Fa0/0 (team router for 192.168.205.0/24)
  switchport mode access
  switchport access vlan 205
  spanning-tree portfast
@@ -129,24 +129,24 @@ interface Vlan320
  ip address 192.168.32.1 255.255.255.0
  no ip redirects
 interface Vlan201
- description SEAT 2-01 outside
- ip address 192.168.201.254 255.255.255.0
+ description ISP link to RT-201 (192.168.201.0/24 is behind it)
+ ip address 172.31.201.1 255.255.255.252
  no ip redirects
 interface Vlan202
  description SEAT 2-02 outside
  ip address 192.168.202.254 255.255.255.0
  no ip redirects
 interface Vlan203
- description SEAT 2-03 outside
- ip address 192.168.203.254 255.255.255.0
+ description ISP link to RT-203 (192.168.203.0/24 is behind it)
+ ip address 172.31.203.1 255.255.255.252
  no ip redirects
 interface Vlan204
  description SEAT 2-04 outside
  ip address 192.168.204.254 255.255.255.0
  no ip redirects
 interface Vlan205
- description SEAT 2-05 outside
- ip address 192.168.205.254 255.255.255.0
+ description ISP link to RT-205 (192.168.205.0/24 is behind it)
+ ip address 172.31.205.1 255.255.255.252
  no ip redirects
 interface Vlan206
  description SEAT 2-06 outside
@@ -196,8 +196,17 @@ router ospf 1
  passive-interface default
  no passive-interface Vlan320
  network 192.168.0.0 0.0.255.255 area 0
+ network 172.31.0.0 0.0.255.255 area 0
+ redistribute static subnets route-map TEAM-ROUTER-SEATS
 !
 ip route 0.0.0.0 0.0.0.0 192.168.32.254 name CORE
+! ---- Team routers: each network below lives behind its own 2811 (team-router/) ----
+ip route 192.168.201.0 255.255.255.0 172.31.201.2 name RT-201
+ip route 192.168.203.0 255.255.255.0 172.31.203.2 name RT-203
+ip route 192.168.205.0 255.255.255.0 172.31.205.2 name RT-205
+ip prefix-list SEAT-NETS seq 5 permit 192.168.0.0/16 ge 24 le 24
+route-map TEAM-ROUTER-SEATS permit 10
+ match ip address prefix-list SEAT-NETS
 !
 ! ---- Who may SSH to this router ----
 ip access-list standard MGMT-ONLY

@@ -1,0 +1,67 @@
+! EDGE-1: changes for the team routers. Paste from the console or an SSH session (conf t).
+! Dire Wolf Security range  |  GPL-3.0
+!
+! ORDER, one network at a time (a network is offline from Part B until its router is cabled):
+!   1. Build the router from team-router/routers/RT-<net>.txt and check it (team-router/README.md).
+!   2. Paste Part A here (once; safe to paste again).
+!   3. Paste that network's Part B block, then cable: edge port -> router Fa0/0, router Fa0/1 -> Firepower Eth1/1.
+!   4. On the Firepower: clear arp outside
+!   5. write memory (here and on the router).
+!
+! ==== Part A: once ====
+ip prefix-list SEAT-NETS seq 5 permit 192.168.0.0/16 ge 24 le 24
+route-map TEAM-ROUTER-SEATS permit 10
+ match ip address prefix-list SEAT-NETS
+router ospf 1
+ network 172.31.0.0 0.0.255.255 area 0
+ redistribute static subnets route-map TEAM-ROUTER-SEATS
+!
+! ==== Part B: 192.168.101.0/24 behind RT-101 ====
+interface FastEthernet1/1
+ description RT-101 Fa0/0 (team router for 192.168.101.0/24)
+interface Vlan101
+ description ISP link to RT-101
+ ip address 172.31.101.1 255.255.255.252
+ip route 192.168.101.0 255.255.255.0 172.31.101.2 name RT-101
+!
+! ==== Part B: 192.168.103.0/24 behind RT-103 ====
+interface FastEthernet1/3
+ description RT-103 Fa0/0 (team router for 192.168.103.0/24)
+interface Vlan103
+ description ISP link to RT-103
+ ip address 172.31.103.1 255.255.255.252
+ip route 192.168.103.0 255.255.255.0 172.31.103.2 name RT-103
+!
+! ==== Part B: 192.168.105.0/24 behind RT-105 ====
+interface FastEthernet1/5
+ description RT-105 Fa0/0 (team router for 192.168.105.0/24)
+interface Vlan105
+ description ISP link to RT-105
+ ip address 172.31.105.1 255.255.255.252
+ip route 192.168.105.0 255.255.255.0 172.31.105.2 name RT-105
+!
+! ==== Part B: 192.168.107.0/24 behind RT-107 ====
+interface FastEthernet1/7
+ description RT-107 Fa0/0 (team router for 192.168.107.0/24)
+interface Vlan107
+ description ISP link to RT-107
+ ip address 172.31.107.1 255.255.255.252
+ip route 192.168.107.0 255.255.255.0 172.31.107.2 name RT-107
+!
+! ==== The instructor network 192.168.114.0/24 moves to the CORE (RT-114) ====
+! Paste this only when RT-114 is cabled to the core and core/CHANGE-instructor-router.txt is in.
+interface FastEthernet1/14
+ description 192.168.114.0/24 moved to the CORE (RT-114)
+ shutdown
+interface Vlan114
+ description 192.168.114.0/24 moved to the CORE (RT-114)
+ shutdown
+!
+end
+
+! ==== Undo for one network (Firepower straight into the edge port again) ====
+! no ip route 192.168.N.0 255.255.255.0 172.31.N.2
+! interface VlanN
+!  description outside 192.168.N.0/24
+!  ip address 192.168.N.254 255.255.255.0
+
