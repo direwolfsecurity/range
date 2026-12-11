@@ -1,0 +1,28 @@
+! Move ONE seat on an edge from "direct" (Firepower on the edge port) to "behind a team router".
+! Dire Wolf Security range  |  GPL-3.0
+! <SEAT> = 3-digit seat (105, 204 ...). Seats 1xx are on EDGE-1, seats 2xx on EDGE-2.
+! The switch port (Fa1/x, access VLAN <SEAT>) does not change: the router's Fa0/0 plugs into it.
+! The core does not change: it learns the seat network from the edge by OSPF, as before.
+!
+! ---- Part A: once per edge (safe to paste again) ----
+ip prefix-list SEAT-NETS seq 5 permit 192.168.0.0/16 ge 24 le 24
+route-map TEAM-ROUTER-SEATS permit 10
+ match ip address prefix-list SEAT-NETS
+router ospf 1
+ network 172.31.0.0 0.0.255.255 area 0
+ redistribute static subnets route-map TEAM-ROUTER-SEATS
+!
+! ---- Part B: per seat ----
+interface Vlan<SEAT>
+ description SEAT <SEAT> ISP link to RT-<SEAT>
+ ip address 172.31.<SEAT>.1 255.255.255.252
+ip route 192.168.<SEAT>.0 255.255.255.0 172.31.<SEAT>.2 name RT-<SEAT>
+!
+! Then: cable edge port -> RT-<SEAT> Fa0/0, RT-<SEAT> Fa0/1 -> Firepower Eth1/1,
+! and on the Firepower:  clear arp outside   (it can remember the old .254 for up to 4 hours)
+!
+! ==== Undo: put the seat back on the edge (Firepower plugged straight into the edge port) ====
+! no ip route 192.168.<SEAT>.0 255.255.255.0 172.31.<SEAT>.2
+! interface Vlan<SEAT>
+!  description SEAT <SEAT> outside
+!  ip address 192.168.<SEAT>.254 255.255.255.0

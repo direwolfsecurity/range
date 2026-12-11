@@ -12,6 +12,7 @@ for your own.
 | [`edge-1/`](edge-1/) | Cisco 2811 + NM-16ESW (16-port switch module) | Seat row 1: firewalls 1-01 to 1-15 (192.168.101-115). |
 | [`edge-2/`](edge-2/) | Cisco 2811 + NM-16ESW | Seat row 2: firewalls 2-01 to 2-15 (192.168.201-215). |
 | [`student-switch/`](student-switch/) | Catalyst 2960 (three of them) | Team Proxmox servers: management and student VM networks. Configs as of 2026-12-03 and the Proxmox port fix. |
+| [`team-router/`](team-router/) | Cisco 2811 (8 of them) | Team routers between the edge and a seat Firepower (`172.31.<seat>.0/30` ISP links), locked until the team tier. Instructor pod RT-114 on the core. |
 
 
 ## How it fits together

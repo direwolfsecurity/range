@@ -10,6 +10,8 @@ network,org_handle,org,asn,as_name,country,region,region_name,city,postal,latitu
 192.168.31.0/24,GRBN,Granite Backbone Networks,64540,GRANITE-BB,US,IL,Illinois,Chicago,60604,41.8781,-87.6298,50,America/Chicago,granite.lab,TRANSIT-1: core to EDGE-1
 192.168.32.0/24,GRBN,Granite Backbone Networks,64540,GRANITE-BB,US,IL,Illinois,Chicago,60604,41.8781,-87.6298,50,America/Chicago,granite.lab,TRANSIT-2: core to EDGE-2
 192.168.33.0/24,GRBN,Granite Backbone Networks,64540,GRANITE-BB,US,IL,Illinois,Chicago,60604,41.8781,-87.6298,50,America/Chicago,granite.lab,UPLINK: core to the outside gateway
+172.31.96.0/19,GRBN,Granite Backbone Networks,64540,GRANITE-BB,US,IL,Illinois,Chicago,60604,41.8781,-87.6298,50,America/Chicago,granite.lab,"TRANSIT: ISP links from the edges (EDGE-1, and the core for seat 114) to the team routers, row 1 seats (172.31.<seat>.0/30)"
+172.31.192.0/19,GRBN,Granite Backbone Networks,64540,GRANITE-BB,US,IL,Illinois,Chicago,60604,41.8781,-87.6298,50,America/Chicago,granite.lab,"TRANSIT: ISP links from the edges (EDGE-2) to the team routers, row 2 seats (172.31.<seat>.0/30)"
 192.168.34.0/24,CCMN,Cyber City Municipal Network,64550,CYBERCITY-NET,US,KS,Kansas,Cyber City,66952,39.8283,-98.5795,5,America/Chicago,city.lab,CITY: Cyber City tiles (placeholder spot: the middle of the USA)
 192.168.200.0/24,LMG,Larkspur Medical Group,64560,LARKSPUR-AS,US,CO,Colorado,Denver,80202,39.7392,-104.9903,10,America/Denver,larkspur.lab,TARGETS-A: target company
 192.168.220.0/24,HBL,Harborline Logistics,64561,HARBORLINE-AS,US,WA,Washington,Seattle,98101,47.6062,-122.3321,10,America/Los_Angeles,harborline.lab,TARGETS-B: target company
