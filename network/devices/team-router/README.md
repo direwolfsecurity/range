@@ -22,19 +22,19 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the configs. Dire Wolf Securit
 - **The edge changes a little**, for that seat only: the seat VLAN interface becomes the ISP end of a /30, and a static
   route sends the seat network to the router. The switch port stays the same. See `EDGE-seat-to-router.txt`.
 
-## Which seats get one (this classroom)
+## Which networks get one (this classroom)
 
 Eight 2811s: one for the instructor pod and seven team routers, enough for a full class of 25 in teams of 4.
-Team routers go in front of the odd seats, four on EDGE-1 (the bigger side of the room) and three on EDGE-2:
+Team routers go in front of these outside networks, four on EDGE-1 (the bigger side of the room) and three on EDGE-2:
 
-| Router | Seat network | Uplink |
+| Router | Outside network | Uplink |
 |---|---|---|
 | RT-101, RT-103, RT-105, RT-107 | 192.168.101 / 103 / 105 / 107 | EDGE-1 Fa1/1, Fa1/3, Fa1/5, Fa1/7 |
 | RT-201, RT-203, RT-205 | 192.168.201 / 203 / 205 | EDGE-2 Fa1/1, Fa1/3, Fa1/5 |
 | RT-114 (instructor pod) | 192.168.114 | CORE Fa1/0/46 |
 
-They are cabled and built from day 1, so the edges never change during the year. In the pairs phase, pair companies
-sit on these seats; when pairs merge into teams, each team keeps a company that is already behind a router.
+They are cabled and built from day 1, so the edges never change during the year. When pairs merge into teams, each
+team keeps a company on one of these networks, so nothing is recabled.
 
 ## Addresses
 
