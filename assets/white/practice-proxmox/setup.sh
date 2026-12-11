@@ -74,7 +74,7 @@ else
 fi
 ROLE_PRIVS="VM.Allocate VM.Clone VM.Audit VM.Console VM.PowerMgmt \
 VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Config.Options VM.Config.Cloudinit VM.Config.Disk VM.Config.HWType \
-$AGENT_PRIVS Datastore.AllocateSpace Datastore.Audit Pool.Audit"
+$AGENT_PRIVS Datastore.AllocateSpace Datastore.Audit Pool.Audit VM.Backup"
 
 bridge_name() { echo "vmbr$(( FIRST + $1 ))"; }
 LAST_BRIDGE="$(bridge_name $(( BRIDGES - 1 )))"

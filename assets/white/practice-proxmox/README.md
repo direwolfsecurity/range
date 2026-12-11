@@ -102,8 +102,10 @@ after it boots, from the lab's settings. Downloads are checked against the publi
 `--only kali` or `--only target` builds one. `--replace` rebuilds one (it only deletes a VM that is in the
 `practice` pool). Other ids: `--kali-id N`, `--target-id N`.
 
-Run it on each practice server. (Or build on one, back both templates up to the Proxmox Backup Server, and restore
-them on the others with the same ids.)
+Run it on ONE practice server. ForgeRange copies templates to the others through the Proxmox Backup Server
+(Admin > Proxmox > Lab templates, and on its own every 15 minutes). The same goes for each lab's own target
+template (labs repo, `packs/lab/<id>/target/build.sh`, VM ids 9100-9999): build it once, on any practice server.
+Keep `--kali-id`/`--target-id` at 9001/9002: every server uses the same number for a template.
 
 ### Try a lab by hand (before ForgeRange does it)
 
