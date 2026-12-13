@@ -9,7 +9,9 @@
 #   sudo bash install.sh --login             asks for the device login (user, password, enable secret)
 #   sudo bash install.sh --login firepower   a different login for one group of devices
 #   sudo bash install.sh --web-user tim      a login for the web page (password shown once)
-#   sudo bash install.sh --token forgerange config    an API token (shown once; scopes: read, config, control)
+#   sudo bash install.sh --token forgerange control   an API token (shown once; scopes: read, config, control).
+#                                                     ForgeRange needs control: it sends the device and team
+#                                                     list and starts rangeplay changes
 #   sudo bash install.sh --check             services, logins, can it reach each device, backups, API
 #   sudo bash install.sh --test core         log in to one device the way Oxidized does; prints the real error
 #
@@ -34,6 +36,10 @@ SERVICE_USER="oxidized"
 API_USER="oxapi"
 OX_UNIT="/etc/systemd/system/oxidized.service"
 API_UNIT="/etc/systemd/system/direwolf-oxidized-api.service"
+WORK_UNIT="/etc/systemd/system/direwolf-oxapi-work.service"   # root: does what ForgeRange asked
+WORK_PATH="/etc/systemd/system/direwolf-oxapi-work.path"      # starts it when a request arrives
+SPOOL="/var/spool/direwolf-oxapi"        # requests from the API (the API user writes here)
+RESULTS="/var/lib/direwolf-oxapi"        # results (root writes, the API reads)
 SITE="/etc/nginx/sites-available/direwolf-oxidized"
 BACKUP_DIR="/var/backups/direwolf-oxidized/$(date +%Y%m%d-%H%M%S)"
 API_LOCAL_PORT="8890"
@@ -189,8 +195,8 @@ fi
 check() {
     local fails=0 name ip port
     say "Services"
-    for unit in oxidized direwolf-oxidized-api nginx; do
-        if systemctl is-active -q "$unit.service"; then
+    for unit in oxidized.service direwolf-oxidized-api.service nginx.service direwolf-oxapi-work.path; do
+        if systemctl is-active -q "$unit"; then
             echo "   ok    $unit is running"
         else
             echo "   FAIL  $unit is not running (journalctl -u $unit)"; fails=$((fails + 1))
@@ -331,8 +337,21 @@ INTERVAL="$INTERVAL"
 REMOVE_SECRETS="$REMOVE_SECRETS"
 OXIDIZED_VERSION="$OXIDIZED_VERSION"
 OXIDIZED_WEB_VERSION="$OXIDIZED_WEB_VERSION"
+SPOOL="$SPOOL"
+RESULTS="$RESULTS"
+ETC="$ETC"
+ROUTER_DB="$OX_HOME/router.db"
+SERVICE_USER="$SERVICE_USER"
 EOF
 put "$tmpd/api.conf" "$ETC/api.conf" 640 "root:$API_USER"
+# Requests from ForgeRange wait in SPOOL/queue (the API user writes them). Results go to RESULTS:
+# only root writes there, and the setgid bit gives every new file the API's group, so it can read them.
+if (( GO )); then
+    install -d -m 750 -o "$API_USER" -g "$API_USER" "$SPOOL" "$SPOOL/queue"
+    install -d -m 2750 -o root -g "$API_USER" "$RESULTS" "$RESULTS/runs"
+else
+    echo "   would make: $SPOOL/queue (owner $API_USER) and $RESULTS (root, group $API_USER)"
+fi
 if [[ ! -f "$LOCAL_CONF" ]]; then
     cat > "$tmpd/local.conf" <<'EOF'
 # local.conf - settings for THIS server only. Never copy this into git.
@@ -361,14 +380,18 @@ if [[ ! -f "$WEB_USERS" ]]; then
 fi
 
 say "5. Device list (router.db)"
-{
-    echo "# Made by the Dire Wolf oxidized install.sh from devices.csv and $LOCAL_DEVICES."
-    grep -hv '^\s*\(#\|$\)' "$HERE/$DEVICES_FILE" || true
-    if [[ -f "$LOCAL_DEVICES" ]]; then grep -hv '^\s*\(#\|$\)' "$LOCAL_DEVICES" || true; fi
-} | tr -d '\r' > "$tmpd/router.db"
-bad="$(grep -v '^#' "$tmpd/router.db" | awk -F, 'NF < 4 || $1 == "" || $2 == "" || $3 == ""' || true)"
-[[ -z "$bad" ]] || die "These device lines need name,address,model,group: $bad"
+# Three lists, made into one by oxidized-api (the same code that takes ForgeRange's changes):
+#   devices.csv (this folder, copied to $ETC/devices.repo.csv), $LOCAL_DEVICES,
+#   and $ETC/devices.forgerange.csv (sent by ForgeRange). ForgeRange's entry wins for a name.
+mkdir -p "$tmpd/etc"
+tr -d '\r' < "$HERE/$DEVICES_FILE" > "$tmpd/etc/devices.repo.csv"
+for f in devices.local.csv devices.forgerange.csv; do
+    if [[ -f "$ETC/$f" ]]; then cp "$ETC/$f" "$tmpd/etc/$f"; fi
+done
+printf 'ETC="%s"\n' "$tmpd/etc" > "$tmpd/listing.conf"
+/usr/bin/python3 "$HERE/oxidized-api.py" --conf "$tmpd/listing.conf" router-db > "$tmpd/router.db"
 grep -v '^#' "$tmpd/router.db" | awk -F, '{printf "   %-12s %-16s %-12s %s\n", $1, $2, $3, $4}'
+put "$tmpd/etc/devices.repo.csv" "$ETC/devices.repo.csv" 644
 put "$tmpd/router.db" "$OX_HOME/router.db" 640 "$SERVICE_USER:$SERVICE_USER"
 
 say "6. Oxidized's config ($OX_HOME/config, keeps the login you set with --login)"
@@ -424,6 +447,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
+# The only place it may write: the queue of requests for the root worker.
+ReadWritePaths=$SPOOL
 Restart=on-failure
 RestartSec=3
 
@@ -431,6 +456,31 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 put "$tmpd/api.service" "$API_UNIT" 644
+cat > "$tmpd/work.service" <<EOF
+# Made by the Dire Wolf oxidized install.sh. Edit oxidized.conf and re-run instead.
+# Does what ForgeRange asked through the API: write its device and team list (router.db,
+# teams.csv) or run a rangeplay change. Root, because both need the device logins.
+# The path unit below starts it whenever a request is waiting in $SPOOL/queue.
+[Unit]
+Description=Dire Wolf config backup API: do queued requests (device list, rangeplay runs)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/oxidized-api work
+EOF
+put "$tmpd/work.service" "$WORK_UNIT" 644
+cat > "$tmpd/work.path" <<EOF
+# Made by the Dire Wolf oxidized install.sh. Starts direwolf-oxapi-work.service when a request is queued.
+[Unit]
+Description=Dire Wolf config backup API: watch for queued requests
+
+[Path]
+DirectoryNotEmpty=$SPOOL/queue
+
+[Install]
+WantedBy=paths.target
+EOF
+put "$tmpd/work.path" "$WORK_PATH" 644
 
 say "8. nginx: the only door in (port $HTTP_PORT)"
 {
@@ -479,7 +529,8 @@ if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active
     echo "   opened $HTTP_PORT/tcp in ufw for: $ALLOW_LIST"
 fi
 systemctl daemon-reload
-systemctl enable oxidized.service direwolf-oxidized-api.service nginx.service >/dev/null 2>&1 || true
+systemctl enable oxidized.service direwolf-oxidized-api.service nginx.service direwolf-oxapi-work.path >/dev/null 2>&1 || true
+run systemctl restart direwolf-oxapi-work.path
 if (( CHANGED )) || ! systemctl is-active -q oxidized.service; then
     run systemctl restart oxidized.service
 fi
@@ -494,5 +545,7 @@ cat <<EOF
    Next, if not done yet:
      1. sudo bash install.sh --login                    the device login (asked, never saved in git)
      2. sudo bash install.sh --web-user tim             a login for http://<this server>/
-     3. sudo bash install.sh --token forgerange config  the token for ForgeRange
+     3. sudo bash install.sh --token forgerange control the token for ForgeRange. It sends the device
+                                                       list and starts rangeplay changes. It goes in
+                                                       FORGERANGE_OXIDIZED_TOKEN in ForgeRange's .env
 EOF

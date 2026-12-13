@@ -7,6 +7,7 @@
 #   sudo rangeplay lines LIMIT "line" ["line" ...] [--in "interface X"] [--go]
 #   sudo rangeplay run PLAYBOOK LIMIT [-e name=value ...] [--go]
 #   sudo rangeplay log [N]                               the last N runs (default 20)
+#   sudo rangeplay list --json  /  hosts all --json       the same, as JSON (for oxidized-api / ForgeRange)
 #   sudo rangeplay ansible ...  /  ansible-playbook ...   plain Ansible, with this server's settings
 #
 # Without --go, "lines" and "run" are a DRY RUN: they log in, compare, and show what they would
@@ -131,17 +132,31 @@ def has_settings(path: str) -> bool:
         return any(line.strip() and not line.lstrip().startswith(("#", "---")) for line in f)
 
 
-def cmd_list(conf: dict) -> int:
+def cmd_list(conf: dict, as_json: bool = False) -> int:
+    if as_json:
+        print(json.dumps({"playbooks": [{"name": n, "about": a} for n, a in playbooks(conf).items()]}))
+        return 0
     for name, about in playbooks(conf).items():
         print("  %-14s %s" % (name, about))
     print("\nTry one without changing anything:  sudo rangeplay run NAME LIMIT")
     return 0
 
 
-def cmd_hosts(conf: dict, limit: str) -> int:
+def cmd_hosts(conf: dict, limit: str, as_json: bool = False) -> int:
     inv = inventory_no_secrets(conf)
     hostvars = inv["_meta"]["hostvars"]
     names = matched_hosts(conf, limit) if limit != "all" else sorted(hostvars)
+    if as_json:
+        # Never a login: only the user name, like the table below.
+        hosts = [{"name": n, "address": hostvars.get(n, {}).get("ansible_host", ""),
+                  "model": hostvars.get(n, {}).get("dw_model", ""), "group": hostvars.get(n, {}).get("dw_group", ""),
+                  "seat": hostvars.get(n, {}).get("dw_seat", ""), "teams": hostvars.get(n, {}).get("dw_teams", []),
+                  "has_login": bool(hostvars.get(n, {}).get("ansible_user"))} for n in names]
+        groups = {g: sorted(inv[g].get("hosts", [])) for g in inv
+                  if g not in ("_meta", "all", "ungrouped") and isinstance(inv[g], dict)}
+        print(json.dumps({"hosts": hosts, "groups": [{"name": g, "hosts": h} for g, h in sorted(groups.items())],
+                          "skipped": inv["_meta"].get("skipped", [])}))
+        return 0
     print("  %-10s %-16s %-6s %-10s %-6s %-12s %s" % ("device", "address", "model", "group", "seat", "teams",
                                                     "login user"))
     for name in names:
@@ -283,10 +298,13 @@ def main(argv: list[str]) -> int:
         return fail("run with sudo (it reads the device logins)")
     what, args = argv[0], argv[1:]
 
+    as_json = "--json" in args
+    if what in ("list", "hosts"):
+        args = [a for a in args if a != "--json"]
     if what == "list":
-        return cmd_list(conf)
+        return cmd_list(conf, as_json)
     if what == "hosts":
-        return cmd_hosts(conf, args[0] if args else "all")
+        return cmd_hosts(conf, args[0] if args else "all", as_json)
     if what == "log":
         return cmd_log(conf, int(args[0]) if args and args[0].isdigit() else 20)
     if what in ("ansible", "ansible-playbook", "ansible-inventory", "ansible-doc"):

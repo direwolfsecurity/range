@@ -10,6 +10,10 @@ by name, by group, by seat or by team, see exactly what would change first, and 
   asks Oxidized to back up whatever it changed straight away.
 - **No second device list and no second login.** Ansible reads the devices and the logins that Oxidized already
   has (`assets/white/oxidized`). Add a device or change a login there, once.
+- **ForgeRange drives it.** ForgeRange's Range inventory is the one device list: it sends the devices and the
+  teams (`teams.csv`) through the Oxidized server's API on every change, and its Admin > Range > Ansible page starts
+  the same runs as `sudo rangeplay` (dry run first). See `../oxidized/docs/api.md`. `sudo rangeplay` still works
+  by hand, and both write to the same run log.
 
 It is a white cell asset and lives on the Oxidized server (`172.16.12.50`), which already reaches every device on
 its two network cards. No Docker: a private Python venv on Ubuntu 24.04.
@@ -105,7 +109,8 @@ blue,201
 ```
 
 Each team becomes a group straight away: `sudo rangeplay show team_red "show interface ip brief"`. The file is on
-the server only, never in git. ForgeRange will write it later, from its own teams.
+the server only, never in git. Once ForgeRange is hooked up it writes this file from its own teams on every change
+(so edit teams in ForgeRange then, not here).
 
 ## The playbooks
 

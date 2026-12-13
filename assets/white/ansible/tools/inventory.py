@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # inventory.py - Ansible's device list, made fresh on every run from what Oxidized already knows.
 #
-# Devices come from Oxidized's router.db (devices.csv + devices.local.csv), and the logins from
+# Devices come from Oxidized's router.db (ForgeRange's list + devices.csv + devices.local.csv), and the logins from
 # Oxidized's config, so a device or a login is set up in ONE place (oxidized install.sh).
-# Teams come from /etc/direwolf-ansible/teams.csv (until ForgeRange writes it).
+# Teams come from /etc/direwolf-ansible/teams.csv. ForgeRange writes it (through oxidized-api) on every change.
 #
 # Ansible runs it as:  inventory.py --list
 # It prints the device logins (Ansible needs them), so only root may run it. To SEE the

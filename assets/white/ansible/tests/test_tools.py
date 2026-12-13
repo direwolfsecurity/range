@@ -139,6 +139,17 @@ class RangeplayTest(unittest.TestCase):
         self.assertTrue(rangeplay.VAR_NAME_OK.match("dw_lines"))
         self.assertFalse(rangeplay.VAR_NAME_OK.match("ansible_become_password"))
 
+    def test_list_as_json(self):
+        import contextlib
+        import io
+        import json
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rangeplay.cmd_list({"APP": ROOT}, as_json=True)
+        names = [p["name"] for p in json.loads(out.getvalue())["playbooks"]]
+        self.assertIn("syslog", names)
+        self.assertIn("config-lines", names)
+
 
 if __name__ == "__main__":
     unittest.main()

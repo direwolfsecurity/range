@@ -134,7 +134,8 @@ New options for a different server: `--storage ID` puts every new disk on one st
 ForgeRange runs this script for you (Admin, Proxmox, an infrastructure server, "Build the grey core"). With
 `--unattended` the script asks nothing: no tmux question, and the root password for new containers comes from a
 root-only file named in `CORE_ROOT_PASSWORD_FILE` (read once, then deleted) or is not set (use `pct enter ID`).
-It also prints one plain line per step, `@@step NAME`, and `@@done checks=N` (or `@@done test`) at the end, so the
+It also prints one plain line per step, `@@step NAME`, and `@@asset NAME CTID IP NET` for each box that exists (real runs only: ForgeRange adds these to its Range
+inventory), and `@@done checks=N` (or `@@done test`) at the end, so the
 program can show where it is.
 
 ## Settings: `core.conf`
