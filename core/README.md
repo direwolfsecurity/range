@@ -106,6 +106,37 @@ If a step fails, the script stops and says how to carry on, for example:
 bash build-core.sh --go --from servers --only whois
 ```
 
+## A server with no core switch (rehearsal, new server, one-server school)
+
+On the range the Cisco core switch gives GREY and WHITECELL their gateways (`.254`) and the way to the internet.
+A Proxmox server on its own has no core switch. `standalone-gateway.sh` makes the host do that job:
+
+- a VLAN-aware bridge (`BRIDGE`, `vmbr1`) with **no network card**, so this grey never leaves the host and can't
+  clash with the real grey on the same building network (same addresses, different box);
+- the host takes `172.16.11.254` (GREY, VLAN 110) and `172.16.12.254` (WHITECELL, VLAN 120) on that bridge;
+- the host forwards and NATs those two networks out its own uplink, so the boxes can install packages.
+
+```bash
+bash standalone-gateway.sh            # test mode
+bash standalone-gateway.sh --go       # do it, then it checks itself
+bash build-core.sh                    # then the normal build
+bash standalone-gateway.sh --remove --go   # take the gateway away again (the containers stay)
+```
+
+It refuses a bridge that already has a network card in it (that is a trunk to a real switch, like pve5's).
+To reach the boxes, use a VM or container on the same host on `vmbr1` VLAN 120 (WHITECELL), or the Proxmox console.
+
+New options for a different server: `--storage ID` puts every new disk on one storage (a new server has no
+`rangedata`), and `--skip mirror` leaves a box out (the mirror wants 200 GB).
+
+## Run by a program: `--unattended`
+
+ForgeRange runs this script for you (Admin, Proxmox, an infrastructure server, "Build the grey core"). With
+`--unattended` the script asks nothing: no tmux question, and the root password for new containers comes from a
+root-only file named in `CORE_ROOT_PASSWORD_FILE` (read once, then deleted) or is not set (use `pct enter ID`).
+It also prints one plain line per step, `@@step NAME`, and `@@done checks=N` (or `@@done test`) at the end, so the
+program can show where it is.
+
 ## Settings: `core.conf`
 
 One line per box: name, container ID, address, network, cores, memory, disk, and an optional storage. The defaults
