@@ -345,6 +345,20 @@ common_block() {
     proxy_next_upstream_timeout 6s;
     proxy_read_timeout 120s;
     add_header X-Mirror-Cache \$upstream_cache_status always;
+
+    # Some package servers (Raspbian, for one) send apt on to another mirror with a redirect.
+    # A box on the range can't reach that mirror, so the mirror follows the redirect itself,
+    # keeps the file under the name the box asked for, and hands it out.
+    location @direwolf_follow {
+        resolver $UPSTREAM_DNS valid=300s ipv6=off;
+        resolver_timeout 5s;
+        set \$direwolf_next \$upstream_http_location;
+        proxy_pass \$direwolf_next;
+        proxy_set_header Host \$proxy_host;
+        proxy_set_header Connection "";
+        proxy_cache_valid 200 1d;
+        proxy_cache_valid 404 1m;
+    }
 EOF
 }
 
@@ -356,6 +370,8 @@ repo_block() {
     location $path {
         proxy_set_header Host $host;
         proxy_set_header Connection "";
+        proxy_intercept_errors on;            # a redirect to another mirror: follow it here
+        error_page 301 302 303 307 308 = @direwolf_follow;
 
         # Package lists: fresh for $INDEX_MINUTES minutes, then ask the real server again.
         location ${path}dists/ {
