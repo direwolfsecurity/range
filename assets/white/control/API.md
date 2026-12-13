@@ -181,6 +181,14 @@ A snapshot holds: greyctl's teams and domains, every domain on the registrar (st
 registration is open, and the MQTT broker's mode and anonymous-read setting.
 It does not hold: CA certificates, MQTT logins, Proxmox VMs.
 
+### Package mirror
+
+`GET /v1/mirror` (read): `{"mirror": {"offline": "no", "service": "active", "cache": "40G"}}`
+
+`POST /v1/mirror` (exercise): `{"offline": "yes"|"no"}`. `yes` = CLOSED mode: mirror.lab never asks the internet
+and hands out its copy at once. Answer: `{"report": [...], "mirror": {...}}`. Snapshots, exercise end and reset do
+not change it. 409 when `MIRROR` is not set in `control.conf`.
+
 ### MQTT broker
 
 `GET /v1/mqtt` (read): `{"mqtt": {"mode": "secure", "anonymous_read": "no", "tls": "no", "service": "active", "users": "teacher monitor ..."}}`

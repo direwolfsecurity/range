@@ -75,6 +75,16 @@ else:
 json.dump(data, open(db, "w")); print("mqtt-apply: ok")
 '''
 
+# A fake package mirror: answers the requests mirror-apply does, keeps "offline" in a file.
+FAKE_MIRROR = r'''#!/bin/sh
+db="$1"; shift
+case "$*" in
+    status) echo "offline $(cat "$db")"; echo "service active"; echo "cache 12G"; echo "mirror-apply: ok" ;;
+    "offline yes"|"offline no") echo "$2" > "$db"; echo "mirror-apply: ok, offline $2" ;;
+    *) echo "mirror-apply: only status and offline are allowed" >&2; exit 64 ;;
+esac
+'''
+
 
 PLAN = {"teams": [
     {"name": "blue1", "networks": ["192.168.103.0/24"], "org": "Kestrel Freight", "domain": "kestrel.lab",
@@ -113,7 +123,16 @@ class FakeRange:
         wrap_m = os.path.join(self.dir, "mqtt")
         with open(wrap_m, "w") as f:
             f.write('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (os.path.join(self.dir, "fake-mqtt"), self.mqtt_db))
-        for path in (wrap_r, wrap_g, wrap_m):
+        self.mirror_db = os.path.join(self.dir, "mirror.txt")
+        with open(self.mirror_db, "w") as f:
+            f.write("no\n")
+        fake_mi = os.path.join(self.dir, "fake-mirror")
+        with open(fake_mi, "w") as f:
+            f.write(FAKE_MIRROR)
+        wrap_mi = os.path.join(self.dir, "mirror")
+        with open(wrap_mi, "w") as f:
+            f.write('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (fake_mi, self.mirror_db))
+        for path in (wrap_r, wrap_g, wrap_m, fake_mi, wrap_mi):
             os.chmod(path, 0o755)
         self.conf = dict(greyctl.DEFAULTS)
         self.conf.update({
@@ -123,6 +142,7 @@ class FakeRange:
             "REGISTRAR": "cmd:" + wrap_r,
             "GEOIP": "cmd:" + wrap_g,
             "MQTT": "cmd:" + wrap_m,
+            "MIRROR": "cmd:" + wrap_mi,
         })
 
     def tearDown(self):
@@ -239,6 +259,25 @@ class GreyctlTest(FakeRange, unittest.TestCase):
         self.assertEqual(self.mqtt_data()["mode"], "open")
         self.assertEqual(self.mqtt_data()["retained"], 0)              # reset to zero wipes them
 
+    def test_mirror_offline(self):
+        self.assertEqual(greyctl.mirror_status(self.conf)["offline"], "no")
+        report = greyctl.mirror_offline(self.conf, "yes")
+        self.assertIn("offline yes", report[0])
+        self.assertEqual(greyctl.mirror_status(self.conf)["offline"], "yes")
+        self.assertIn("offline yes", greyctl.status(self.conf)["targets"]["mirror"])
+        with self.assertRaises(greyctl.GreyError):
+            greyctl.mirror_offline(self.conf, "maybe")
+        # A snapshot restore and reset do not touch it: offline is about the real red cable.
+        greyctl.snapshot_save(self.conf, "zero")
+        greyctl.reset(self.conf)
+        self.assertEqual(greyctl.mirror_status(self.conf)["offline"], "yes")
+
+    def test_no_mirror_setting(self):
+        self.conf["MIRROR"] = ""
+        self.assertIn("not set", greyctl.status(self.conf)["targets"]["mirror"])
+        with self.assertRaises(greyctl.GreyError):
+            greyctl.mirror_offline(self.conf, "yes")
+
     def test_no_mqtt_setting_is_skipped(self):
         self.conf["MQTT"] = ""
         greyctl.snapshot_save(self.conf, "zero")
@@ -330,6 +369,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(r("GET", "/v1/exercises"), ("exercise_list", "read", None))
         self.assertEqual(r("POST", "/v1/mqtt"), ("mqtt_set", "exercise", None))
         self.assertEqual(r("POST", "/v1/mqtt/clear"), ("mqtt_clear", "exercise", None))
+        self.assertEqual(r("GET", "/v1/mirror"), ("mirror_status", "read", None))
+        self.assertEqual(r("POST", "/v1/mirror"), ("mirror_set", "exercise", None))
         self.assertEqual(r("POST", "/v1/reset"), ("reset", "admin", None))
         self.assertIsNone(r("POST", "/v1/exercises/ev7/explode"))
 

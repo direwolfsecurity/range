@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# mirror-upstreams - writes the addresses of Ubuntu's REAL servers into nginx, for mirror.lab.
+# mirror-upstreams - writes the addresses of the REAL package servers into nginx, for mirror.lab:
+# Ubuntu, Debian, Kali, Raspberry Pi OS and PyPI.
 #
-# Why: on the range, archive.ubuntu.com points at this mirror. So the mirror can't just ask DNS
+# Why: on the range, archive.ubuntu.com (deb.debian.org, http.kali.org ...) points at this mirror. So the mirror can't just ask DNS
 # for "archive.ubuntu.com" when it needs a file: it would get its own address. Instead this script
 # asks real internet DNS (UPSTREAM_DNS) for the real addresses and writes them down. nginx then
 # connects to those addresses and never looks the names up itself.
 #
 # Runs at install time and once a day (direwolf-mirror-upstreams.timer).
-# If the lookup fails (no internet), the last good addresses stay. Nothing breaks.
+# If a lookup fails (no internet), that server keeps its last good addresses. Nothing breaks.
 # OFFLINE=yes in the settings points every server at a closed local port instead, so the mirror
-# hands out what it has at once without waiting for Ubuntu.
+# hands out what it has at once without waiting for the internet.
 #
 # Usage: sudo mirror-upstreams          (installed by install.sh in /usr/local/sbin)
 #
@@ -22,20 +23,34 @@ OUT="/etc/nginx/direwolf-mirror-upstreams.conf"
 
 UPSTREAM_DNS="1.1.1.1"
 OFFLINE="no"
+KALI_UPSTREAM="kali.download"
 if [[ -f "$SETTINGS" ]]; then
     while IFS='=' read -r key value; do
         case "$key" in
-            UPSTREAM_DNS|OFFLINE) printf -v "$key" '%s' "$value" ;;
+            UPSTREAM_DNS|OFFLINE|KALI_UPSTREAM) printf -v "$key" '%s' "$value" ;;
         esac
     done < "$SETTINGS"
 fi
 
-# nginx name for the server  ->  Ubuntu's real name
+# nginx name for the server   real name                 port (443 = HTTPS)
 UPSTREAMS=(
-    "ubuntu_archive   archive.ubuntu.com"
-    "ubuntu_security  security.ubuntu.com"
-    "ubuntu_ports     ports.ubuntu.com"
+    "ubuntu_archive    archive.ubuntu.com         80"
+    "ubuntu_security   security.ubuntu.com        80"
+    "ubuntu_ports      ports.ubuntu.com           80"
+    "debian_archive    deb.debian.org             80"
+    "debian_security   security.debian.org        80"
+    "kali_archive      $KALI_UPSTREAM             80"
+    "rpi_archive       archive.raspberrypi.com    80"
+    "rpi_raspbian      raspbian.raspberrypi.com   80"
+    "pypi_simple       pypi.org                   443"
+    "pypi_files        files.pythonhosted.org     443"
 )
+
+# The block for one server from the last file, so a failed lookup keeps its old addresses.
+old_block() {
+    [[ -f "$OUT" ]] || return 0
+    awk -v tag="$1" '$1 == "upstream" && $2 == tag {on = 1} on {print} on && $1 == "}" {exit}' "$OUT"
+}
 
 # Real IPv4 addresses for one name, one per line (empty when the lookup fails).
 lookup() {
@@ -49,33 +64,42 @@ trap 'rm -f "$tmp"' EXIT
     if [[ "$OFFLINE" == "yes" ]]; then
         echo "# OFFLINE=yes: every server is a closed local port, so the mirror only hands out what it has."
     else
-        echo "# Ubuntu's real servers, looked up with internet DNS ($UPSTREAM_DNS)."
+        echo "# The real package servers, looked up with internet DNS ($UPSTREAM_DNS)."
     fi
 } > "$tmp"
 
 for line in "${UPSTREAMS[@]}"; do
-    read -r tag real <<< "$line"
-    echo "upstream $tag {" >> "$tmp"
+    read -r tag real port <<< "$line"
     if [[ "$OFFLINE" == "yes" ]]; then
-        echo "    server 127.0.0.1:9;    # nothing listens here: 'connection refused' at once" >> "$tmp"
-    else
-        addrs="$(lookup "$real")"
-        if [[ -z "$addrs" ]]; then
-            if [[ -f "$OUT" ]]; then
-                echo "mirror-upstreams: no answer for $real from $UPSTREAM_DNS (no internet?). Keeping the last good addresses."
-                exit 0
-            fi
-            echo "mirror-upstreams: no answer for $real from $UPSTREAM_DNS, and no addresses saved yet." >&2
-            echo "  The first run needs the internet. Check: dig @$UPSTREAM_DNS $real" >&2
-            exit 1
-        fi
-        echo "    # $real" >> "$tmp"
-        while read -r ip; do
-            echo "    server $ip:80;" >> "$tmp"
-        done <<< "$addrs"
+        {
+            echo "upstream $tag {"
+            echo "    server 127.0.0.1:9;    # nothing listens here: 'connection refused' at once"
+            echo "}"
+        } >> "$tmp"
+        continue
     fi
-    echo "    keepalive 8;" >> "$tmp"
-    echo "}" >> "$tmp"
+    addrs="$(lookup "$real")"
+    if [[ -z "$addrs" ]]; then
+        kept="$(old_block "$tag")"
+        # An OFFLINE block (127.0.0.1:9) is no good to keep once we are online again.
+        if [[ -n "$kept" ]] && ! grep -q '127\.0\.0\.1:9' <<< "$kept"; then
+            echo "mirror-upstreams: no answer for $real from $UPSTREAM_DNS (no internet?). Keeping its last good addresses."
+            echo "$kept" >> "$tmp"
+            continue
+        fi
+        echo "mirror-upstreams: no answer for $real from $UPSTREAM_DNS, and no good addresses saved for it." >&2
+        echo "  This needs the internet once. Check: dig @$UPSTREAM_DNS $real" >&2
+        exit 1
+    fi
+    {
+        echo "upstream $tag {"
+        echo "    # $real"
+        while read -r ip; do
+            echo "    server $ip:$port;"
+        done <<< "$addrs"
+        echo "    keepalive 8;"
+        echo "}"
+    } >> "$tmp"
 done
 
 if [[ -f "$OUT" ]] && diff -q <(grep -v '^#' "$tmp") <(grep -v '^#' "$OUT") >/dev/null; then

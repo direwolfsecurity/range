@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# mirror-apply - let the range control server (greyctl) switch the mirror online or offline.
+# Installed to /usr/local/sbin/mirror-apply by install.sh. Runs as root.
+#
+# greyctl runs it over SSH with a key that can run nothing else:
+#   mirror-apply status            print the mirror's settings, one "key value" per line
+#   mirror-apply offline yes|no    yes = CLOSED mode: never ask the internet, hand out only the copy
+# Anything else is refused.
+# The last line is always "mirror-apply: ok ..." or "mirror-apply: <what went wrong>" (exit code not 0).
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+set -euo pipefail
+
+SAVED="/etc/direwolf-mirror/settings"
+CACHE_DIR="/var/cache/direwolf-mirror"
+
+# Over SSH the command the client asked for is in SSH_ORIGINAL_COMMAND; by hand it is "$*".
+request="${SSH_ORIGINAL_COMMAND:-$*}"
+read -r action value extra <<< "$request" || true
+
+saved() {
+    grep -m1 "^$1=" "$SAVED" 2>/dev/null | cut -d= -f2- || true
+}
+
+[[ -f "$SAVED" ]] || { echo "mirror-apply: not installed (no $SAVED): run install.sh --go" >&2; exit 1; }
+[[ -z "${extra:-}" ]] || { echo "mirror-apply: too many words in '$request'" >&2; exit 64; }
+
+case "${action:-}" in
+    status)
+        [[ -z "${value:-}" ]] || { echo "mirror-apply: status takes no value" >&2; exit 64; }
+        echo "offline $(saved OFFLINE)"
+        echo "service $(systemctl is-active nginx.service 2>/dev/null || true)"
+        echo "cache $(du -sh "$CACHE_DIR" 2>/dev/null | cut -f1)"
+        echo "mirror-apply: ok"
+        ;;
+    offline)
+        [[ "${value:-}" == "yes" || "${value:-}" == "no" ]] \
+            || { echo "mirror-apply: offline must be yes or no" >&2; exit 64; }
+        if [[ "$(saved OFFLINE)" == "$value" ]]; then
+            echo "mirror-apply: ok, offline already $value"
+            exit 0
+        fi
+        # The same thing "install.sh --offline yes|no --go" saves, then the upstream addresses again.
+        sed -i "s/^OFFLINE=.*/OFFLINE=$value/" "$SAVED"
+        if ! /usr/local/sbin/mirror-upstreams > /dev/null; then
+            echo "mirror-apply: offline $value saved, but mirror-upstreams failed (going online needs the internet)" >&2
+            exit 1
+        fi
+        echo "mirror-apply: ok, offline $value"
+        ;;
+    *)
+        echo "mirror-apply: only status and offline are allowed (got '$request')" >&2
+        exit 64
+        ;;
+esac

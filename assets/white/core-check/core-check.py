@@ -127,10 +127,11 @@ CHECK_PAGES = [
     ("fedoraproject.org", "/static/hotspot.txt", 200, "OK"),
 ]
 
-# Real Ubuntu package server names that the range answers with mirror.lab (check.lab's names.conf).
+# Real package server names that the range answers with mirror.lab (check.lab's names.conf).
 # us.archive.ubuntu.com stands in for every country mirror (*.archive.ubuntu.com).
 WELL_KNOWN_MIRROR_NAMES = ["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
-                           "us.archive.ubuntu.com"]
+                           "us.archive.ubuntu.com", "deb.debian.org", "security.debian.org",
+                           "http.kali.org", "archive.raspberrypi.com", "raspbian.raspberrypi.com"]
 
 # Real whois server names that the range answers with whois.lab.
 WELL_KNOWN_WHOIS_NAMES = ["whois.arin.net", "whois.ripe.net", "whois.iana.org"]
@@ -821,7 +822,7 @@ def test_mqtt(asset: Asset) -> list[Check]:
     return checks
 
 
-# ---- Ubuntu package mirror -------------------------------------------------------
+# ---- Package mirror (Ubuntu, Debian, Kali, Raspberry Pi OS, PyPI) ------------------
 def test_mirror(asset: Asset) -> list[Check]:
     checks: list[Check] = []
 
@@ -838,30 +839,45 @@ def test_mirror(asset: Asset) -> list[Check]:
         wrong = [n for n in WELL_KNOWN_MIRROR_NAMES if MIRROR_IP not in lookup_a(n)]
         good = len(WELL_KNOWN_MIRROR_NAMES) - len(wrong)
         if not wrong:
-            return "ok", f"{good}/{len(WELL_KNOWN_MIRROR_NAMES)} Ubuntu names lead here"
+            return "ok", f"{good}/{len(WELL_KNOWN_MIRROR_NAMES)} package server names lead here"
         return "fail", (f"{good}/{len(WELL_KNOWN_MIRROR_NAMES)}; wrong: " + ", ".join(wrong[:2]) +
                         " (names.conf on check.lab)")
 
-    def release(host: str, path: str, what: str):
+    def release(host: str, path: str, what: str, origin: bytes = b"Origin: Ubuntu"):
         def test():
             start = time.monotonic()
             reply = http_get(MIRROR_IP, host, path, max_bytes=400_000)
             if host == "archive.ubuntu.com":
                 asset.ms = (time.monotonic() - start) * 1000
             signed = reply.body.startswith(b"-----BEGIN PGP SIGNED MESSAGE-----")
-            if reply.status == 200 and signed and b"Origin: Ubuntu" in reply.body:
+            if reply.status == 200 and signed and origin in reply.body:
                 return "ok", f"{what}: signed package list"
             if reply.status == 502:
-                return "fail", f"{what}: 502, not in the copy yet and Ubuntu can't be reached"
+                return "fail", f"{what}: 502, not in the copy yet and the internet can't be reached"
             return "fail", f"{what}: {path} -> {reply.status}"
         return test
 
     run("name", name, checks)
-    run("Ubuntu names", names, checks)
+    run("package names", names, checks)
     run("24.04 (PC)", release("archive.ubuntu.com", "/ubuntu/dists/noble/InRelease", "24.04"), checks)
     run("26.04 security", release("security.ubuntu.com", "/ubuntu/dists/resolute-security/InRelease",
                                   "26.04 security"), checks)
     run("Pi (arm64)", release("ports.ubuntu.com", "/ubuntu-ports/dists/noble/InRelease", "arm64"), checks)
+    run("Debian 13", release("deb.debian.org", "/debian/dists/trixie/InRelease", "Debian 13",
+                             b"Origin: Debian"), checks)
+    run("Kali", release("http.kali.org", "/kali/dists/kali-rolling/InRelease", "Kali",
+                        b"Origin: Kali"), checks)
+    run("Pi OS", release("archive.raspberrypi.com", "/debian/dists/trixie/InRelease", "Pi OS",
+                         b"Origin: Raspberry Pi"), checks)
+
+    def pypi():
+        reply = http_get(MIRROR_IP, MIRROR_NAME, "/pypi/simple/pip/", max_bytes=400_000)
+        if reply.status == 200 and b"/pypi-files/" in reply.body:
+            return "ok", "pip index answers"
+        if reply.status == 502:
+            return "fail", "PyPI: 502, not in the copy yet and the internet can't be reached"
+        return "fail", f"PyPI: /pypi/simple/pip/ -> {reply.status}"
+    run("PyPI", pypi, checks)
     return checks
 
 
@@ -1144,7 +1160,7 @@ def all_assets() -> list[Asset]:
         Asset(GEOIP_NAME, GEOIP_IP, "GeoIP databases", 80, test_geoip),
         Asset(MAPS_NAME, MAPS_IP, "offline map tiles", 80, test_maps),
         Asset(MQTT_NAME, MQTT_IP, "city message broker", 1883, test_mqtt),
-        Asset(MIRROR_NAME, MIRROR_IP, "Ubuntu packages (apt)", 80, test_mirror),
+        Asset(MIRROR_NAME, MIRROR_IP, "Packages (apt, pip)", 80, test_mirror),
         Asset(NTP_NAME, NTP_IP, "GPS time server (NTP)", NTP_PORT, test_ntp),
         Asset("oxidized", OXIDIZED_IP, "config backups (white)", 80, test_oxidized),
         Asset("greyctl", CONTROL_IP, "range control (white)", CONTROL_PORT, test_control),

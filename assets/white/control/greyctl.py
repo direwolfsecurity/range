@@ -35,6 +35,8 @@ Usage (run as the greyctl user; /usr/local/bin/greyctl does that for you with su
   greyctl mqtt mode open|secure       switch the broker
   greyctl mqtt anonymous-read yes|no  secure mode: may anyone without a login read?
   greyctl mqtt clear                  wipe the broker's retained messages (the city's last state)
+  greyctl mirror status               the package mirror (mirror.lab): online or offline
+  greyctl mirror offline yes|no       yes = CLOSED mode: the mirror hands out only its copy, at once
   greyctl apply                       send everything to every grey server again
   greyctl snapshot list
   greyctl snapshot save NAME [--note TEXT] [--replace]
@@ -99,6 +101,7 @@ DEFAULTS = {
     "WHOIS": "",
     "DNS": "",
     "MQTT": "",
+    "MIRROR": "",
     "TEAM_ASN_FIRST": "65000",
     "TEAM_ASN_LAST": "65499",
 }
@@ -578,6 +581,40 @@ def mqtt_clear(conf):
     return ["mqtt: " + last_line(out)]
 
 
+# ---------------------------------------------------------------------------
+# The package mirror (mirror.lab). Its mirror-apply command does the work.
+# Offline is about the real world (is the red cable in?), so snapshots and reset leave it alone.
+# ---------------------------------------------------------------------------
+
+def mirror(conf, *words):
+    return run_target(conf, "MIRROR", "mirror-apply", words)
+
+
+def mirror_status(conf):
+    """The mirror's settings as a dict: offline, service, cache."""
+    if not conf.get("MIRROR"):
+        raise GreyError("MIRROR is not set in control.conf (the mirror is not connected to greyctl yet)", 409)
+    result = {}
+    for line in (mirror(conf, "status") or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("mirror-apply"):
+            continue
+        key, _, value = line.partition(" ")
+        result[key] = value.strip()
+    return result
+
+
+def mirror_offline(conf, value):
+    """Switches the mirror's CLOSED mode. value is "yes" or "no". Returns lines for the user."""
+    if value not in ("yes", "no"):
+        raise GreyError("mirror offline must be yes or no")
+    if not conf.get("MIRROR"):
+        raise GreyError("MIRROR is not set in control.conf (the mirror is not connected to greyctl yet)", 409)
+    out = mirror(conf, "offline", value)
+    log(conf, "mirror offline %s" % value)
+    return ["mirror: " + last_line(out)]
+
+
 def mqtt_settings(conf):
     """What a snapshot keeps from the broker. None when greyctl does not control a broker."""
     if not conf.get("MQTT"):
@@ -838,7 +875,8 @@ def lookup(conf, address):
 def status(conf):
     state = load_state(conf)
     targets = {}
-    for key, command in [("REGISTRAR", "registrar-remote")] + list(OVERLAY_TARGETS.items()) + [("MQTT", "mqtt-apply")]:
+    extra = [("MQTT", "mqtt-apply"), ("MIRROR", "mirror-apply")]
+    for key, command in [("REGISTRAR", "registrar-remote")] + list(OVERLAY_TARGETS.items()) + extra:
         where = conf.get(key, "")
         if not where:
             targets[key.lower()] = "not set (not built yet)"
@@ -851,6 +889,9 @@ def status(conf):
                 m = mqtt_status(conf)
                 targets["mqtt"] = "ok, mode %s, anonymous read %s (%s)" % (m.get("mode", "?"),
                                                                          m.get("anonymous_read", "?"), where)
+            elif key == "MIRROR":
+                m = mirror_status(conf)
+                targets["mirror"] = "ok, offline %s, copy %s (%s)" % (m.get("offline", "?"), m.get("cache", "?"), where)
             else:
                 out = run_target(conf, key, command, ["status"]) or ""
                 targets[key.lower()] = "ok, %s (%s)" % (out.strip().splitlines()[0] if out.strip() else "", where)
@@ -980,6 +1021,11 @@ def main(argv=None):
     p.add_argument("value", choices=("yes", "no"))
     mq.add_parser("clear")
 
+    mi = sub.add_parser("mirror").add_subparsers(dest="action", required=True)
+    mi.add_parser("status")
+    p = mi.add_parser("offline")
+    p.add_argument("value", choices=("yes", "no"))
+
     sub.add_parser("apply")
 
     snap = sub.add_parser("snapshot").add_subparsers(dest="action", required=True)
@@ -1086,6 +1132,12 @@ def run_command(conf, args):
             print_report(mqtt_set(conf, anonymous_read=args.value))
         else:
             print_report(mqtt_clear(conf))
+    elif args.cmd == "mirror":
+        if args.action == "status":
+            for key, value in mirror_status(conf).items():
+                print("%-15s %s" % (key, value))
+        else:
+            print_report(mirror_offline(conf, args.value))
     elif args.cmd == "apply":
         print_report(apply_all(conf))
     elif args.cmd == "snapshot":

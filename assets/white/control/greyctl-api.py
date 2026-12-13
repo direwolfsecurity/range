@@ -23,6 +23,8 @@ Scopes: read (look only), exercise (teams, domains, snapshots), admin (also rese
   GET    /v1/mqtt                         read      the MQTT broker's mode
   POST   /v1/mqtt                         exercise  {"mode"?: "open"|"secure", "anonymous_read"?: "yes"|"no"}
   POST   /v1/mqtt/clear                   exercise  wipe the broker's retained messages
+  GET    /v1/mirror                       read      the package mirror: online or offline
+  POST   /v1/mirror                       exercise  {"offline": "yes"|"no"}  CLOSED mode on or off
   POST   /v1/apply                        exercise  send everything to every grey server again
   GET    /v1/snapshots                    read
   POST   /v1/snapshots                    exercise  {"name","note"?,"replace"?}   ("zero" needs admin)
@@ -68,6 +70,8 @@ def route(method, path):
         ("GET", "exercises"): ("exercise_list", "read"),
         ("GET", "mqtt"): ("mqtt_status", "read"),
         ("POST", "mqtt"): ("mqtt_set", "exercise"),
+        ("GET", "mirror"): ("mirror_status", "read"),
+        ("POST", "mirror"): ("mirror_set", "exercise"),
         ("GET", "lookup"): ("lookup", "read"),
         ("GET", "teams"): ("team_list", "read"),
         ("POST", "teams"): ("team_add", "exercise"),
@@ -116,6 +120,11 @@ def handle(conf, action, scope, word, query, body):
         return {"report": report, "mqtt": greyctl.mqtt_status(conf)}
     if action == "mqtt_clear":
         return {"report": greyctl.mqtt_clear(conf)}
+    if action == "mirror_status":
+        return {"mirror": greyctl.mirror_status(conf)}
+    if action == "mirror_set":
+        report = greyctl.mirror_offline(conf, body.get("offline"))
+        return {"report": report, "mirror": greyctl.mirror_status(conf)}
     if action == "lookup":
         return greyctl.lookup(conf, (query.get("ip") or [""])[0])
     if action == "team_list":

@@ -1,0 +1,15 @@
+# warm-pi.txt - extra packages for Raspberry Pi OS (Pi 3, 4, 5, Zero 2 W), on top of warm-packages.txt.
+# install.sh --warm and the nightly warm-up download these, plus everything they need.
+# A name that a release or architecture does not have is skipped with a note, never an error.
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+# ---- What a stock Pi OS Lite has, so "apt full-upgrade" works with the red cable pulled ----
+raspberrypi-sys-mods raspi-config raspi-firmware rpi-eeprom
+linux-image-rpi-v8 linux-image-rpi-2712 linux-image-rpi-v7 linux-image-rpi-v7l linux-image-rpi-v6
+raspi-utils firmware-brcm80211 bluez-firmware
+
+# ---- Cyber City tiles: GPIO, I2C, sensors, cameras, MQTT ----
+python3-gpiozero python3-lgpio python3-rpi-lgpio python3-smbus2 python3-serial python3-paho-mqtt
+i2c-tools rpicam-apps python3-picamera2
+mosquitto-clients
