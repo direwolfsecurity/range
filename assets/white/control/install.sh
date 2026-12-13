@@ -82,10 +82,11 @@ if (( KEYS )); then
     keyline "whois.lab" "172.16.11.43" whois-apply
     keyline "reverse DNS, a.in-addr-servers.arpa" "172.16.11.13" dns-apply
     keyline "mqtt.lab (once it is built)" "172.16.11.83" mqtt-apply
+    keyline "mirror.lab (the package mirror)" "172.16.11.40" mirror-apply
     echo
     echo "Check with 'hostname' first: run each line on ITS server, not here and not on Kali."
     echo "The key can run only that one command, and only from $CONTROL_IP. Then set REGISTRAR, GEOIP,"
-    echo "WHOIS, DNS and MQTT in control.conf, run --go again, and check with: greyctl status"
+    echo "WHOIS, DNS, MQTT and MIRROR in control.conf, run --go again, and check with: greyctl status"
     exit 0
 fi
 

@@ -253,4 +253,6 @@ through the API, the scopes were enforced, and "back up now" worked. Nine unit t
 | `never` right after `--go` | Oxidized restarted and hasn't tried yet. `--check` shows WAIT, not FAIL. Check again in a few minutes. |
 | status `fail` | Logged in, but a command failed. Usually the enable secret: `--login` again. Details: `journalctl -u oxidized`. |
 | `no device login yet` | `sudo bash install.sh --login` |
+| **403** in a browser or in ForgeRange, with the sentence `your address (...) may not use this server` | The door (nginx) only lets in `API_ALLOW` (WHITECELL, `172.16.12.0/24`). Open the page from a WHITECELL box (the Kali desktop) at `http://172.16.12.50/`, and point ForgeRange at `http://172.16.12.50` (not the 10.10.35 address). To let another network in, add it to `API_ALLOW_EXTRA` in `/etc/direwolf-oxidized/local.conf` and run `--go`. Who was turned away: `sudo grep ' 403 ' /var/log/nginx/access.log \| tail`. |
+| **403** with JSON `token ... has scope read; this needs config` | The address is fine; the token is too small for that request. Make one with a bigger scope: `sudo bash install.sh --token NAME config`. |
 | `/v1/info gave 502` | The API is not running: `journalctl -u direwolf-oxidized-api` |

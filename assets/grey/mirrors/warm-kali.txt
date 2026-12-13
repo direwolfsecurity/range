@@ -1,0 +1,14 @@
+# warm-kali.txt - extra packages for Kali (kali-rolling), on top of warm-packages.txt.
+# install.sh --warm and the nightly warm-up download these, plus everything they need.
+# Kali changes every day, so the nightly run fetches new versions often. This list is big
+# (several GB): take out what your range does not use.
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+# ---- A stock Kali VM: "apt full-upgrade" works with the red cable pulled ----
+kali-linux-core kali-linux-headless kali-linux-default
+kali-desktop-xfce kali-themes
+linux-image-amd64
+
+# ---- Tools the labs use that are not in kali-linux-default ----
+seclists gobuster feroxbuster zaproxy

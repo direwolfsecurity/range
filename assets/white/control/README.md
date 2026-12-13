@@ -22,6 +22,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | End an exercise | `greyctl exercise end ev7` | The whole fake internet goes back to `before-ev7`. `--clear-only` removes just ev7's teams and domains. |
 | Clear an exercise | `greyctl exercise clear ev7` | Every team and domain added with `--exercise ev7` is removed. |
 | MQTT broker | `greyctl mqtt mode secure`, `greyctl mqtt clear` | Switches mqtt.lab between open and secure, or makes it forget the city's retained messages. |
+| Package mirror | `greyctl mirror offline yes`, `greyctl mirror status` | CLOSED mode for mirror.lab: it stops asking the internet and hands out its copy at once. Snapshots and reset leave this alone (it is about the real red cable). |
 | Snapshot | `greyctl snapshot save before-lab4` | Saves the whole fake internet: teams, domains, and every domain on the registrar, students' own included. |
 | Go back | `greyctl snapshot restore before-lab4` | Puts it all back the way it was. |
 | Reset to zero | `greyctl reset` | Restores the snapshot called `zero`: the clean core you saved once, right after building it. Also wipes the MQTT broker's retained messages. |
@@ -142,7 +143,7 @@ and only from this server's address.
    ```bash
    cd ~/range/assets/grey/root-dns/registrar && git pull && bash install-remote.sh    # as root; add sudo if you are not root
    ```
-   GeoIP, whois, reverse DNS and MQTT install their own (`geoip-apply`, `whois-apply`, `dns-apply`, `mqtt-apply`) every time their `install.sh --go` runs.
+   GeoIP, whois, reverse DNS, MQTT and the package mirror install their own (`geoip-apply`, `whois-apply`, `dns-apply`, `mqtt-apply`, `mirror-apply`) every time their `install.sh --go` runs.
 2. On this server, print the lines to add:
    ```bash
    sudo bash install.sh --keys
@@ -206,6 +207,8 @@ Answers are JSON. A change waits for the grey servers to finish, then answers.
 | `POST /v1/exercises/TAG/start` | exercise | `{"teams":[...],"domains":[...],"mqtt":{"mode":"secure"}}`. Snapshot first; all or nothing |
 | `POST /v1/exercises/TAG/end` | exercise | Back to `before-TAG`. `{"restore": false}` only clears TAG |
 | `POST /v1/exercises/TAG/clear` | exercise | Remove every team and domain of one exercise |
+| `GET /v1/mirror` | read | The package mirror: `{"mirror": {"offline": "no", "service": "active", "cache": "40G"}}` |
+| `POST /v1/mirror` | exercise | `{"offline":"yes"}` (yes or no) |
 | `GET /v1/mqtt` | read | The broker's mode |
 | `POST /v1/mqtt` | exercise | `{"mode":"secure","anonymous_read":"no"}` (open or secure; yes or no) |
 | `POST /v1/mqtt/clear` | exercise | The broker forgets its retained messages |
