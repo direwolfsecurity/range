@@ -165,7 +165,7 @@ sudo bash install.sh --login firepower                 # the range Firepowers: u
 
 ```bash
 sudo bash install.sh --web-user tim                    # the web page; the password is shown once
-sudo bash install.sh --token forgerange config         # ForgeRange's API token; shown once
+sudo bash install.sh --token forgerange control        # ForgeRange's API token; shown once
 ```
 
 Put both in your password manager. The token goes in ForgeRange's `.env`.

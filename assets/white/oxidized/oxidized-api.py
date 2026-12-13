@@ -15,6 +15,8 @@
 #   oxidized-api status                      the backup table, on this machine
 #   oxidized-api token add forgerange config make a token (shown once; only its SHA-256 is kept)
 #   oxidized-api token list | token del NAME
+#   oxidized-api router-db                   print router.db made from the device lists (install.sh)
+#   oxidized-api work                        do queued requests, as root (systemd starts it)
 #
 # Standard library only. License: GPL-3.0, Dire Wolf Security.
 from __future__ import annotations
@@ -23,6 +25,7 @@ import argparse
 import datetime
 import hashlib
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -38,7 +41,8 @@ SETTINGS = "/etc/direwolf-oxidized/api.conf"
 # Each scope can do everything the one before it can.
 #   read     status, the device list, the list of versions
 #   config   also the saved configs and the diffs between versions
-#   control  also "back up this device now" and "read the device list again"
+#   control  also "back up this device now", "read the device list again",
+#            "here is the device and team list" (ForgeRange) and "run this rangeplay change"
 SCOPES = ("read", "config", "control")
 
 API_VERSION = 1
@@ -68,6 +72,15 @@ def read_conf(path: str = SETTINGS) -> dict:
         "REMOVE_SECRETS": "true",
         "OXIDIZED_VERSION": "",
         "OXIDIZED_WEB_VERSION": "",
+        # The device and team list from ForgeRange, and rangeplay runs (see "ForgeRange's
+        # inventory" below). The API only drops requests in SPOOL; a root worker does them.
+        "SPOOL": "/var/spool/direwolf-oxapi",
+        "RESULTS": "/var/lib/direwolf-oxapi",
+        "ETC": "/etc/direwolf-oxidized",
+        "ROUTER_DB": "/var/lib/oxidized/router.db",
+        "SERVICE_USER": "oxidized",
+        "ANSIBLE_ETC": "/etc/direwolf-ansible",
+        "RANGEPLAY": "/usr/local/sbin/rangeplay",
     }
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
@@ -332,6 +345,547 @@ def reload_list(conf: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# ForgeRange's inventory, and rangeplay runs
+#
+# ForgeRange keeps the one list of range devices. It sends the devices Oxidized should back up,
+# and which seats belong to which team, with PUT /v1/inventory. It can also ask for a rangeplay
+# change (POST /v1/ansible/runs). Both need root on this server (router.db, the device logins),
+# and this API runs as a plain user with no way to become root. So the API only checks a
+# request and drops it in SPOOL/queue. A systemd path unit sees the file and starts
+# "oxidized-api work" as root, which checks it AGAIN (never trust the spool), does it, and
+# writes the result to RESULTS, which only root can write and the API can read.
+# ---------------------------------------------------------------------------
+
+DEVICE_NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+MODEL_OK = re.compile(r"^[a-z0-9_]{1,30}$")
+GROUP_OK = re.compile(r"^[a-z0-9_-]{1,30}$")
+# rangeplay's own rules: a LIMIT never starts with "-"; extra variables start with dw_.
+LIMIT_OK = re.compile(r"^[A-Za-z0-9_*!][A-Za-z0-9_.:*!&-]{0,199}$")
+VAR_NAME_OK = re.compile(r"^dw_[a-z0-9_]{1,40}$")
+PLAYBOOK_OK = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
+WHO_OK = re.compile(r"[^A-Za-z0-9@._:/-]")
+REQUEST_ID_OK = re.compile(r"^\d{8}T\d{12}-[0-9a-f]{8}$")
+MAX_DEVICES = 2000
+MAX_TEAM_ROWS = 2000
+MAX_BODY = 1_000_000
+RUN_TIMEOUT = 30 * 60
+
+
+def one_line(value, what: str, longest: int = 300) -> str:
+    """A single line of text: no line breaks, not too long."""
+    if not isinstance(value, str):
+        raise ApiError("%s must be text" % what, 422)
+    if "\n" in value or "\r" in value or "\x00" in value:
+        raise ApiError("%s must be one line" % what, 422)
+    if len(value) > longest:
+        raise ApiError("%s is longer than %d characters" % (what, longest), 422)
+    return value
+
+
+def clean_device(raw) -> dict:
+    """One device for router.db: name, address, model, group, ssh port."""
+    if not isinstance(raw, dict):
+        raise ApiError("each device is an object", 422)
+    name = str(raw.get("name", ""))
+    if not DEVICE_NAME_OK.match(name):
+        raise ApiError("device name %r: letters, numbers, dot, dash, underscore" % name[:40], 422)
+    try:
+        address = str(ipaddress.ip_address(str(raw.get("address", "")).strip()))
+    except ValueError:
+        raise ApiError("device %s: %r is not an IP address" % (name, str(raw.get("address"))[:40]), 422)
+    model = str(raw.get("model", "")).strip().lower()
+    if not MODEL_OK.match(model):
+        raise ApiError("device %s: model %r is not an Oxidized model name (ios, asa, ...)" % (name, model[:30]), 422)
+    group = str(raw.get("group") or "default").strip().lower()
+    if not GROUP_OK.match(group):
+        raise ApiError("device %s: group %r: lowercase letters, numbers, - and _" % (name, group[:30]), 422)
+    port = raw.get("port") or 22
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ApiError("device %s: port must be a number from 1 to 65535" % name, 422)
+    return {"name": name, "address": address, "model": model, "group": group, "port": port}
+
+
+def clean_team_row(raw) -> dict:
+    """One team,seat line for rangeplay's teams.csv."""
+    if not isinstance(raw, dict):
+        raise ApiError("each team row is an object", 422)
+    team = one_line(raw.get("team", ""), "team name", 80).replace(",", " ").strip()
+    seat = raw.get("seat")
+    if not team:
+        raise ApiError("a team row needs a team name", 422)
+    if not isinstance(seat, int) or isinstance(seat, bool) or not 1 <= seat <= 999:
+        raise ApiError("team %s: seat must be a number from 1 to 999" % team, 422)
+    return {"team": team, "seat": seat}
+
+
+def clean_inventory(body) -> dict:
+    """PUT /v1/inventory body -> the checked request. Raises ApiError (422) on anything odd."""
+    if not isinstance(body, dict):
+        raise ApiError("send a JSON object: {\"devices\": [...], \"teams\": [...]}", 422)
+    devices = body.get("devices")
+    teams = body.get("teams", [])
+    if not isinstance(devices, list) or not isinstance(teams, list):
+        raise ApiError("devices and teams must be lists", 422)
+    if len(devices) > MAX_DEVICES or len(teams) > MAX_TEAM_ROWS:
+        raise ApiError("too many devices or team rows", 422)
+    cleaned = [clean_device(d) for d in devices]
+    names = [d["name"] for d in cleaned]
+    doubles = sorted({n for n in names if names.count(n) > 1})
+    if doubles:
+        raise ApiError("device names must be unique: " + ", ".join(doubles), 422)
+    return {"kind": "inventory", "devices": cleaned, "teams": [clean_team_row(t) for t in teams]}
+
+
+def clean_run(body) -> dict:
+    """POST /v1/ansible/runs body -> the checked request.
+
+    action "run":   a playbook on LIMIT, with dw_ variables
+    action "lines": config lines on LIMIT (optionally inside one section, "parents")
+    action "show":  one "show ..." command on LIMIT; never changes anything
+    Without "go": true, run and lines are a dry run (rangeplay's own default)."""
+    if not isinstance(body, dict):
+        raise ApiError("send a JSON object", 422)
+    action = body.get("action", "run")
+    limit = str(body.get("limit", ""))
+    if not LIMIT_OK.match(limit):
+        raise ApiError("limit: device or group names with : between them (example: seat_101:core)", 422)
+    go = body.get("go", False) is True
+    out = {"kind": "ansible", "action": action, "limit": limit, "go": go}
+    if action == "run":
+        playbook = str(body.get("playbook", ""))
+        if not PLAYBOOK_OK.match(playbook):
+            raise ApiError("playbook: the name from the list (example: syslog)", 422)
+        variables = body.get("vars") or {}
+        if not isinstance(variables, dict) or len(variables) > 20:
+            raise ApiError("vars must be an object of up to 20 dw_name: value pairs", 422)
+        clean = {}
+        for key, value in variables.items():
+            if not VAR_NAME_OK.match(str(key)):
+                raise ApiError("variable names start with dw_ (got %s)" % str(key)[:40], 422)
+            clean[key] = one_line(value, key)
+        out.update(playbook=playbook, vars=clean)
+    elif action == "lines":
+        lines = body.get("lines")
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 50:
+            raise ApiError("lines: a list of 1 to 50 config lines", 422)
+        clean_lines = []
+        for line in lines:
+            line = one_line(line, "a config line").strip()
+            if not line or line in ("--go", "--in"):
+                raise ApiError("a config line can't be empty, --go or --in", 422)
+            clean_lines.append(line)
+        parents = body.get("parents") or ""
+        if parents:
+            parents = one_line(parents, "parents").strip()
+        out.update(lines=clean_lines, parents=parents)
+    elif action == "show":
+        command = one_line(body.get("command", ""), "command").strip()
+        if not command.startswith("show "):
+            raise ApiError('only "show ..." commands here', 422)
+        out.update(command=command, go=False)
+    else:
+        raise ApiError("action is run, lines or show", 422)
+    return out
+
+
+def new_request_id() -> str:
+    # Microseconds too, so requests sort in the order they came in.
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    return "%s-%s" % (stamp, secrets.token_hex(4))
+
+
+def enqueue(conf: dict, request: dict, who: str, body=None) -> dict:
+    """Write a checked request where the root worker will find it. Answers at once.
+    "by" is the token's name, plus the person ForgeRange says asked ("for" in the body)."""
+    request = dict(request)
+    request["id"] = new_request_id()
+    person = body.get("for") if isinstance(body, dict) else None
+    if isinstance(person, str) and person.strip():
+        who = "%s/%s" % (who, person.strip())
+    request["by"] = WHO_OK.sub("_", who)[:80]
+    request["queued_at"] = now_iso()
+    queue = os.path.join(conf["SPOOL"], "queue")
+    os.makedirs(queue, exist_ok=True)
+    tmp = os.path.join(conf["SPOOL"], request["id"] + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(request, f)
+    # Rename into the queue only when the file is whole, so the worker never reads half of it.
+    os.replace(tmp, os.path.join(queue, request["id"] + ".json"))
+    return {"id": request["id"], "queued": True}
+
+
+def read_result(conf: dict, request_id: str) -> dict | None:
+    if not REQUEST_ID_OK.match(request_id):
+        return None
+    path = os.path.join(conf["RESULTS"], "runs", request_id + ".json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def queued_ids(conf: dict) -> list[str]:
+    try:
+        names = os.listdir(os.path.join(conf["SPOOL"], "queue"))
+    except FileNotFoundError:
+        return []
+    return sorted(n[:-5] for n in names if n.endswith(".json") and REQUEST_ID_OK.match(n[:-5]))
+
+
+def inventory_state(conf: dict) -> dict:
+    """GET /v1/inventory: the last list ForgeRange sent, and whether one is still waiting."""
+    last = None
+    try:
+        with open(os.path.join(conf["RESULTS"], "inventory.json"), encoding="utf-8") as f:
+            last = json.load(f)
+    except (FileNotFoundError, ValueError):
+        pass
+    waiting = []
+    for request_id in queued_ids(conf):
+        try:
+            with open(os.path.join(conf["SPOOL"], "queue", request_id + ".json"), encoding="utf-8") as f:
+                if json.load(f).get("kind") == "inventory":
+                    waiting.append(request_id)
+        except (OSError, ValueError):
+            continue
+    return {"waiting": waiting, "last": last}
+
+
+def ansible_state(conf: dict) -> dict:
+    """GET /v1/ansible: rangeplay's playbooks, devices and groups, as the worker last saw them."""
+    try:
+        with open(os.path.join(conf["RESULTS"], "ansible.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {"installed": os.path.exists(conf["RANGEPLAY"]), "playbooks": [], "hosts": [], "groups": [],
+                "updated": None, "note": "not read yet: it is read after the first inventory or run"}
+
+
+def list_runs(conf: dict, count: int = 50) -> dict:
+    folder = os.path.join(conf["RESULTS"], "runs")
+    try:
+        names = sorted((n for n in os.listdir(folder) if n.endswith(".json")), reverse=True)
+    except FileNotFoundError:
+        names = []
+    runs = []
+    for name in names[:count]:
+        r = read_result(conf, name[:-5])
+        if r and r.get("kind") == "ansible":
+            r.pop("output", None)
+            runs.append(r)
+    queued = [{"id": i, "state": "queued"} for i in queued_ids(conf)]
+    return {"queued": queued, "runs": runs}
+
+
+def run_detail(conf: dict, request_id: str, offset: int) -> dict:
+    """One run, and its output from byte OFFSET on (so a page can follow along)."""
+    result = read_result(conf, request_id)
+    if result is None:
+        if request_id in queued_ids(conf):
+            return {"id": request_id, "state": "queued", "output": "", "next_offset": 0}
+        raise ApiError("no run %s" % request_id, 404)
+    output = ""
+    log = os.path.join(conf["RESULTS"], "runs", request_id + ".log")
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, offset))
+            output = f.read(400_000).decode("utf-8", "replace")
+            offset = f.tell()
+    except FileNotFoundError:
+        offset = 0
+    result = dict(result)
+    result["output"] = output
+    result["next_offset"] = offset
+    return result
+
+
+# ---- the root worker ------------------------------------------------------
+
+def read_device_file(path: str) -> list[dict]:
+    """name,address,model,group[,ssh port] lines. Bad lines are left out (and said)."""
+    found = []
+    if not os.path.exists(path):
+        return found
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip().replace("\r", "")
+            if not line or line.startswith("#"):
+                continue
+            cols = [c.strip() for c in line.split(",")]
+            try:
+                found.append(clean_device({
+                    "name": cols[0], "address": cols[1], "model": cols[2],
+                    "group": cols[3] if len(cols) > 3 else "",
+                    "port": int(cols[4]) if len(cols) > 4 and cols[4].isdigit() else 22}))
+            except (ApiError, IndexError) as e:
+                print("   left out a line of %s: %s" % (path, e), file=sys.stderr)
+    return found
+
+
+def device_sources(conf: dict) -> list[tuple[str, str]]:
+    """The device lists, in order. A later list wins over an earlier one for the same name,
+    so ForgeRange's list (last) wins over the files kept on this server."""
+    etc = conf["ETC"]
+    return [("repo", os.path.join(etc, "devices.repo.csv")),
+            ("local", os.path.join(etc, "devices.local.csv")),
+            ("forgerange", os.path.join(etc, "devices.forgerange.csv"))]
+
+
+def router_db_text(conf: dict) -> tuple[str, dict]:
+    """router.db, made from every device list. Also says where each device came from."""
+    merged: dict[str, dict] = {}
+    source_of: dict[str, str] = {}
+    for source, path in device_sources(conf):
+        for device in read_device_file(path):
+            merged[device["name"]] = device
+            source_of[device["name"]] = source
+    lines = ["# Made by oxidized-api from devices.repo.csv, devices.local.csv and devices.forgerange.csv",
+             "# (ForgeRange's list wins). Don't edit: it is made again on every change."]
+    for name in sorted(merged):
+        d = merged[name]
+        lines.append("%s,%s,%s,%s,%d" % (d["name"], d["address"], d["model"], d["group"], d["port"]))
+    return "\n".join(lines) + "\n", source_of
+
+
+def write_file(path: str, text: str, mode: int, owner: str | None = None) -> bool:
+    """Write a file whole (temp file + rename). True if it changed."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return False
+    except FileNotFoundError:
+        pass
+    tmp = path + ".new"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    if owner:
+        import pwd                      # only on the server, as root
+        pw = pwd.getpwnam(owner)
+        os.chown(tmp, pw.pw_uid, pw.pw_gid)
+    os.replace(tmp, path)
+    return True
+
+
+def teams_csv_text(rows: list[dict]) -> str:
+    lines = ["# teams.csv for rangeplay. Written by ForgeRange (through oxidized-api). Edit teams in",
+             "# ForgeRange, not here: the next change there writes this file again."]
+    for row in sorted(rows, key=lambda r: (r["team"].lower(), r["seat"])):
+        lines.append("%s,%d" % (row["team"], row["seat"]))
+    return "\n".join(lines) + "\n"
+
+
+def apply_inventory(conf: dict, request: dict) -> dict:
+    """Write ForgeRange's devices and teams, make router.db again, tell Oxidized and rangeplay."""
+    checked = clean_inventory(request)            # never trust the spool
+    etc = conf["ETC"]
+    lines = ["# devices.forgerange.csv - written by ForgeRange (through oxidized-api). Don't edit:",
+             "# change the device in ForgeRange's Range inventory instead."]
+    for d in checked["devices"]:
+        lines.append("%s,%s,%s,%s,%d" % (d["name"], d["address"], d["model"], d["group"], d["port"]))
+    write_file(os.path.join(etc, "devices.forgerange.csv"), "\n".join(lines) + "\n", 0o644)
+
+    text, source_of = router_db_text(conf)
+    changed = write_file(conf["ROUTER_DB"], text, 0o640, conf["SERVICE_USER"])
+    reloaded = False
+    note = ""
+    if changed:
+        try:
+            oxidized_get(conf, "/reload.json")
+            reloaded = True
+        except ApiError as e:
+            note = str(e)
+
+    teams_written = False
+    if os.path.isdir(conf["ANSIBLE_ETC"]):
+        teams_written = write_file(os.path.join(conf["ANSIBLE_ETC"], "teams.csv"),
+                                   teams_csv_text(checked["teams"]), 0o644)
+    elif checked["teams"]:
+        note = (note + " " if note else "") + "rangeplay is not installed here, so teams.csv was not written."
+
+    not_forgerange = sorted(n for n, s in source_of.items() if s != "forgerange")
+    return {
+        "devices_from_forgerange": len(checked["devices"]),
+        "devices_in_oxidized": len(source_of),
+        "only_in_server_files": not_forgerange,
+        "router_db_changed": changed,
+        "oxidized_reloaded": reloaded,
+        "team_rows": len(checked["teams"]),
+        "teams_csv_changed": teams_written,
+        "note": note.strip(),
+    }
+
+
+def rangeplay_argv(conf: dict, request: dict) -> list[str]:
+    """The rangeplay command for a checked run request. A list, never a shell line."""
+    r = clean_run(request)                        # never trust the spool
+    argv = [conf["RANGEPLAY"]]
+    if r["action"] == "show":
+        return argv + ["show", r["limit"], r["command"]]
+    if r["action"] == "lines":
+        argv += ["lines", r["limit"]] + r["lines"]
+        if r["parents"]:
+            argv += ["--in", r["parents"]]
+    else:
+        argv += ["run", r["playbook"], r["limit"]]
+        for key in sorted(r["vars"]):
+            argv += ["-e", "%s=%s" % (key, r["vars"][key])]
+    if r["go"]:
+        argv.append("--go")
+    return argv
+
+
+def changed_devices(output: str) -> list[str]:
+    """Devices the PLAY RECAP says changed (or would change, in a dry run)."""
+    hosts = []
+    for line in output.splitlines():
+        m = re.match(r"^(\S+)\s*:\s*ok=\d+\s+changed=(\d+)", line)
+        if m and int(m.group(2)) > 0:
+            hosts.append(m.group(1))
+    return hosts
+
+
+def save_result(conf: dict, result: dict) -> None:
+    folder = os.path.join(conf["RESULTS"], "runs")
+    os.makedirs(folder, mode=0o750, exist_ok=True)
+    write_file(os.path.join(folder, result["id"] + ".json"), json.dumps(result, indent=1), 0o640)
+
+
+def do_run(conf: dict, request: dict) -> dict:
+    result = {"id": request["id"], "kind": "ansible", "by": request.get("by", "?"),
+              "queued_at": request.get("queued_at"), "started_at": now_iso(), "finished_at": None,
+              "state": "running", "rc": None, "changed": []}
+    for key in ("action", "playbook", "limit", "go", "command", "lines", "parents"):
+        if key in request:
+            result[key] = request[key]
+    try:
+        argv = rangeplay_argv(conf, request)
+    except ApiError as e:
+        result.update(state="failed", error=str(e), finished_at=now_iso())
+        save_result(conf, result)
+        return result
+    if not os.path.exists(conf["RANGEPLAY"]):
+        result.update(state="failed", error="rangeplay is not installed on this server "
+                      "(range assets/white/ansible/install.sh)", finished_at=now_iso())
+        save_result(conf, result)
+        return result
+    save_result(conf, result)
+    log = os.path.join(conf["RESULTS"], "runs", request["id"] + ".log")
+    env = dict(os.environ)
+    env["DWA_WHO"] = result["by"]                 # rangeplay writes it in its own run log
+    output = []
+    with open(log, "w", encoding="utf-8") as f:
+        os.chmod(log, 0o640)
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        assert proc.stdout is not None
+        started = datetime.datetime.now()
+        for line in proc.stdout:
+            f.write(line)
+            f.flush()
+            output.append(line)
+            if (datetime.datetime.now() - started).total_seconds() > RUN_TIMEOUT:
+                proc.kill()
+                f.write("\nStopped: the run took longer than %d minutes.\n" % (RUN_TIMEOUT // 60))
+                break
+        rc = proc.wait()
+    result.update(state="done" if rc == 0 else "failed", rc=rc, finished_at=now_iso(),
+                  changed=changed_devices("".join(output)))
+    save_result(conf, result)
+    return result
+
+
+def refresh_ansible(conf: dict) -> None:
+    """Save rangeplay's playbooks, devices and groups for GET /v1/ansible."""
+    state = {"installed": os.path.exists(conf["RANGEPLAY"]), "playbooks": [], "hosts": [], "groups": [],
+             "skipped": [], "updated": now_iso(), "note": ""}
+    if state["installed"]:
+        for what in ("list", "hosts"):
+            argv = [conf["RANGEPLAY"], what, "--json"] + (["all"] if what == "hosts" else [])
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+            if done.returncode != 0:
+                state["note"] = "rangeplay %s: %s" % (what, (done.stderr.strip() or "failed")[:300])
+                continue
+            try:
+                state.update(json.loads(done.stdout))
+            except ValueError:
+                state["note"] = "rangeplay %s --json gave no JSON (update rangeplay)" % what
+    os.makedirs(conf["RESULTS"], mode=0o750, exist_ok=True)
+    write_file(os.path.join(conf["RESULTS"], "ansible.json"), json.dumps(state, indent=1), 0o640)
+
+
+def read_request(path: str) -> dict | None:
+    """Read one queued request safely: a plain file, not a link, not huge."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not (st.st_mode & 0o170000 == 0o100000) or st.st_size > MAX_BODY:
+            return None
+        with os.fdopen(fd, encoding="utf-8") as f:
+            fd = -1
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    finally:
+        if fd != -1:
+            os.close(fd)
+    return data if isinstance(data, dict) else None
+
+
+def work(conf: dict) -> int:
+    """Do every queued request (systemd's path unit starts this as root).
+    The newest inventory replaces older ones; then rangeplay runs, oldest first."""
+    queue = os.path.join(conf["SPOOL"], "queue")
+    os.makedirs(os.path.join(conf["RESULTS"], "runs"), mode=0o750, exist_ok=True)
+    ids = queued_ids(conf)
+    requests = []
+    for request_id in ids:
+        path = os.path.join(queue, request_id + ".json")
+        request = read_request(path)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        if request is None:
+            print("skipped %s: not a readable request" % request_id, file=sys.stderr)
+            continue
+        request["id"] = request_id
+        requests.append(request)
+
+    inventories = [r for r in requests if r.get("kind") == "inventory"]
+    touched_ansible = False
+    if inventories:
+        newest = inventories[-1]
+        state = {"id": newest["id"], "by": newest.get("by", "?"), "queued_at": newest.get("queued_at"),
+                 "applied_at": now_iso(), "replaced": [r["id"] for r in inventories[:-1]]}
+        try:
+            state.update(ok=True, **apply_inventory(conf, newest))
+        except ApiError as e:
+            state.update(ok=False, error=str(e))
+        write_file(os.path.join(conf["RESULTS"], "inventory.json"), json.dumps(state, indent=1), 0o640)
+        print("inventory %s: %s" % (newest["id"], "ok" if state["ok"] else state["error"]))
+        touched_ansible = True
+
+    for request in requests:
+        if request.get("kind") == "ansible":
+            result = do_run(conf, request)
+            print("run %s: %s rc=%s" % (result["id"], result["state"], result["rc"]))
+            touched_ansible = True
+        elif request.get("kind") == "refresh":
+            touched_ansible = True
+
+    if touched_ansible:
+        try:
+            refresh_ansible(conf)
+        except (OSError, subprocess.SubprocessError) as e:
+            print("could not read rangeplay's lists: %s" % e, file=sys.stderr)
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # The web server
 # ---------------------------------------------------------------------------
 
@@ -349,6 +903,21 @@ def route(method: str, path: str) -> tuple[str, str, str | None]:
         return "nodes", "read", None
     if method == "POST" and parts == ["reload"]:
         return "reload", "control", None
+    if parts == ["inventory"]:
+        if method == "GET":
+            return "inventory", "read", None
+        if method == "PUT":
+            return "inventory_put", "control", None
+    if method == "GET" and parts == ["ansible"]:
+        return "ansible", "read", None
+    if parts == ["ansible", "runs"]:
+        if method == "GET":
+            return "runs", "read", None
+        if method == "POST":
+            return "run_post", "control", None
+    # A run's output can show config lines, so it needs the config scope, like a saved config.
+    if method == "GET" and len(parts) == 3 and parts[:2] == ["ansible", "runs"]:
+        return "run", "config", parts[2]
     # Device names may contain "/" when given as group/name, so the action is the last part.
     if parts and parts[0] == "nodes" and len(parts) >= 2:
         last = parts[-1]
@@ -362,8 +931,21 @@ def route(method: str, path: str) -> tuple[str, str, str | None]:
     raise ApiError("not found: %s %s" % (method, path), 404)
 
 
-def handle(conf: dict, action: str, name: str | None, query: dict, who: str):
+def handle(conf: dict, action: str, name: str | None, query: dict, who: str, body=None):
     one = {k: v[0] for k, v in query.items()}
+    if action == "inventory":
+        return inventory_state(conf)
+    if action == "inventory_put":
+        return enqueue(conf, clean_inventory(body), who, body)
+    if action == "ansible":
+        return ansible_state(conf)
+    if action == "runs":
+        return list_runs(conf)
+    if action == "run_post":
+        return enqueue(conf, clean_run(body), who, body)
+    if action == "run":
+        offset = one.get("offset", "0")
+        return run_detail(conf, name or "", int(offset) if offset.isdigit() else 0)
     if action == "info":
         return info(conf)
     if action == "status":
@@ -398,6 +980,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.serve("POST")
 
+    def do_PUT(self):
+        self.serve("PUT")
+
+    def read_body(self):
+        """The JSON body of a PUT or POST (None if there is none)."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            raise ApiError("the request is too big", 413)
+        if length <= 0:
+            return None
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except ValueError:
+            raise ApiError("the body is not JSON", 400)
+
     def send_json(self, code: int, data: dict) -> None:
         body = json.dumps(data, indent=1).encode()
         self.send_response(code)
@@ -419,8 +1016,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             who, have = found
             if not scope_allows(have, need):
                 raise ApiError("token %s has scope %s; this needs %s" % (who, have, need), 403)
-            answer = handle(conf, action, name, urllib.parse.parse_qs(url.query), "api:" + who)
-            self.send_json(200, answer)
+            body = self.read_body() if method in ("POST", "PUT") else None
+            answer = handle(conf, action, name, urllib.parse.parse_qs(url.query), "api:" + who, body)
+            self.send_json(202 if action in ("inventory_put", "run_post") else 200, answer)
         except ApiError as e:
             self.send_json(e.status, {"error": str(e)})
         except Exception as e:         # never crash the server on one bad request
@@ -463,6 +1061,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve")
     sub.add_parser("status")
+    sub.add_parser("router-db")
+    sub.add_parser("work")
     tok = sub.add_parser("token").add_subparsers(dest="tcmd", required=True)
     p = tok.add_parser("add")
     p.add_argument("name")
@@ -480,6 +1080,14 @@ def main(argv: list[str] | None = None) -> int:
             server.serve_forever()
         if args.cmd == "status":
             return print_status(conf)
+        if args.cmd == "router-db":
+            text, _ = router_db_text(conf)
+            sys.stdout.write(text)
+            return 0
+        if args.cmd == "work":
+            if os.geteuid() != 0:
+                raise ApiError("work runs as root (systemd starts it when a request is queued)")
+            return work(conf)
         if args.tcmd == "add":
             token = token_add(conf, args.name, args.scope)
             print("Token for %s (scope %s). It is shown only this once:" % (args.name, args.scope))

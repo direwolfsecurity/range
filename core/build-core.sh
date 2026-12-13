@@ -63,7 +63,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 say()  { printf '\n\e[1m== %s\e[0m\n' "$*"; }
-# With --unattended, one plain line per step ("@@step NAME") so a program (ForgeRange) can follow along.
+# With --unattended, one plain line per step ("@@step NAME") so a program (ForgeRange) can follow along,
+# and one "@@asset NAME CTID IP NET" per box, which ForgeRange adds to its Range inventory.
 mark() { (( UNATTENDED )) && printf '@@%s\n' "$*"; return 0; }
 info() { printf '   %s\n' "$*"; }
 ok()   { printf '   \e[32mok\e[0m    %s\n' "$*"; }
@@ -421,6 +422,18 @@ host_modules() {
     fi
 }
 
+# For ForgeRange: one "@@asset NAME CTID IP NET" line per box that exists, so it can add
+# them to its Range inventory. Real runs only (in test mode nothing was made).
+mark_assets() {
+    (( GO )) || return 0
+    local name
+    for name in "${NAMES[@]}"; do
+        wanted "$name" || continue
+        ct_exists "${ID[$name]}" || continue
+        mark "asset $name ${ID[$name]} ${IP[$name]} ${NET[$name]}"
+    done
+}
+
 step_create() {
     host_modules
     say "Create the containers"
@@ -492,6 +505,7 @@ step_create() {
         fi
     done
     ROOT_PW=""
+    mark_assets
 }
 
 step_push() {
@@ -858,4 +872,5 @@ if (( GO )); then
 else
     info "Test mode: nothing was changed. Run again with --go."
 fi
+mark_assets
 if (( GO )); then mark "done checks=${CHECK_FAILS:-0}"; else mark "done test"; fi
