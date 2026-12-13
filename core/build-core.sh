@@ -13,6 +13,11 @@
 #   --conf FILE        another settings file (default: core.conf next to this script)
 #   --replace-zero     save greyctl's "zero" snapshot again even if it exists
 #   --no-zero          do not save the "zero" snapshot
+#   --storage ID       put every NEW container's disk on this storage (ignores the 8th BOXES field)
+#   --skip BOX,BOX     leave these boxes out (for example mirror on a small server)
+#   --unattended       no questions (for ForgeRange or a script): no tmux question, and the root
+#                      password for new containers comes from the file in CORE_ROOT_PASSWORD_FILE
+#                      (read once, then deleted) or is not set at all
 #
 # Safe to run again: every step checks what is there first, and every install script it calls
 # is itself safe to run again. It never deletes a container.
@@ -29,11 +34,14 @@ ONLY=""
 FROM=""
 REPLACE_ZERO=0
 NO_ZERO=0
+STORAGE_ALL=""
+SKIP=""
+UNATTENDED=0
 
 # The steps, in order. Each one is a function below called step_<name>.
 STEPS=(preflight create push roots resolver servers names keys tls check zero)
 
-usage() { sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -44,6 +52,9 @@ while [[ $# -gt 0 ]]; do
         --conf)         CONF="${2:-}"; shift ;;
         --replace-zero) REPLACE_ZERO=1 ;;
         --no-zero)      NO_ZERO=1 ;;
+        --storage)      STORAGE_ALL="${2:-}"; shift ;;
+        --skip)         SKIP="${2:-}"; shift ;;
+        --unattended)   UNATTENDED=1 ;;
         --steps)        printf '%s\n' "${STEPS[@]}"; exit 0 ;;
         -h|--help)      usage; exit 0 ;;
         *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
@@ -52,6 +63,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 say()  { printf '\n\e[1m== %s\e[0m\n' "$*"; }
+# With --unattended, one plain line per step ("@@step NAME") so a program (ForgeRange) can follow along.
+mark() { (( UNATTENDED )) && printf '@@%s\n' "$*"; return 0; }
 info() { printf '   %s\n' "$*"; }
 ok()   { printf '   \e[32mok\e[0m    %s\n' "$*"; }
 warn() { printf '   \e[33mWARN\e[0m  %s\n' "$*"; }
@@ -78,9 +91,11 @@ for line in "${BOXES[@]}"; do
     [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "core.conf: '$ip' is not an address ($name)"
     [[ "$net" == grey || "$net" == white ]] || die "core.conf: network must be grey or white ($name)"
     [[ -z "${ID[$name]:-}" ]] || die "core.conf: '$name' is listed twice"
+    [[ ",$SKIP," == *",$name,"* ]] && continue     # --skip: as if its line had a # in front
     ID[$name]="$id"; IP[$name]="$ip"; NET[$name]="$net"
     CORES[$name]="$cores"; MEM[$name]="$mem"; DISK[$name]="$disk"
     STORE[$name]="${store:-$STORAGE}"      # an 8th field puts this box's disk somewhere else
+    [[ -n "$STORAGE_ALL" ]] && STORE[$name]="$STORAGE_ALL"   # --storage wins over both
 done
 for name in "${KNOWN[@]}"; do
     [[ -n "${ID[$name]:-}" ]] && NAMES+=("$name")
@@ -275,6 +290,16 @@ step_preflight() {
     info "Settings: $CONF"
     [[ "$DEST_DIR" =~ ^/[a-z0-9_-]+/[a-z0-9_/-]+$ && "$DEST_DIR" != *..* ]] || die "DEST_DIR must be a folder two or more levels deep, like /opt/direwolf/range"
     info "Files go: $DEST_DIR in each box"
+    # The bridge must be there before a container can use it. On a host with no core switch,
+    # standalone-gateway.sh makes it (and the gateways).
+    if [[ -d "/sys/class/net/$BRIDGE/bridge" ]]; then
+        ok "bridge $BRIDGE"
+    else
+        die "This host has no bridge called $BRIDGE (BRIDGE in core.conf). On the range it is the trunk to the core switch.
+         On a server with no core switch, run first:  bash standalone-gateway.sh --go"
+    fi
+    [[ -z "$SKIP" ]] || info "Left out (--skip): $SKIP"
+    [[ -z "$STORAGE_ALL" ]] || info "New disks go on: $STORAGE_ALL (--storage)"
     (( GO )) || info "TEST MODE: nothing is changed. Add --go to do it."
 
     say "The boxes, in build order"
@@ -332,6 +357,10 @@ ensure_template() {
 ROOT_PW=""
 ask_root_password() {
     [[ "$ROOT_PASSWORD" == ask ]] || return 0
+    if (( UNATTENDED )); then
+        root_password_from_file
+        return 0
+    fi
     (( GO )) || { info "would ask once for a root password for the new containers"; return 0; }
     local again
     while true; do
@@ -340,6 +369,22 @@ ask_root_password() {
         [[ -n "$ROOT_PW" && "$ROOT_PW" == "$again" ]] && break
         echo "   Empty or not the same. Try again."
     done
+}
+
+# --unattended: the password comes from a root-only file that is read once and deleted, never
+# from the command line (which every user on the host can see in ps).
+root_password_from_file() {
+    local f="${CORE_ROOT_PASSWORD_FILE:-}"
+    if [[ -z "$f" ]]; then
+        info "unattended: no root password for the new containers (use 'pct enter ID' from this host)"
+        return 0
+    fi
+    [[ -f "$f" ]] || die "CORE_ROOT_PASSWORD_FILE is set, but there is no file $f"
+    (( GO )) || { info "would set the root password of the new containers from $f"; return 0; }
+    ROOT_PW="$(head -n1 "$f")"
+    rm -f "$f"
+    [[ -n "$ROOT_PW" ]] || die "The root password file was empty."
+    ok "root password for the new containers read (and its file deleted)"
 }
 
 # Firewall modules. A container can't load kernel modules, so ufw inside one needs the Proxmox host
@@ -770,13 +815,15 @@ step_zero() {
 if (( CHECK_ONLY )); then
     GO=1
     CURRENT_STEP=check
+    mark "step check"
     step_check
+    mark "done checks=${CHECK_FAILS:-0}"
     exit 0
 fi
 
 # The Proxmox web page's Shell can drop its connection during a long run. The script then gets a
 # hangup signal (exit code 129) and stops half way. tmux keeps the run going if the page closes.
-if (( GO )) && [[ -z "${TMUX:-}" && -z "${STY:-}" ]]; then
+if (( GO && ! UNATTENDED )) && [[ -z "${TMUX:-}" && -z "${STY:-}" ]]; then
     echo
     echo "   You are not inside tmux. If this shell's connection drops (the Proxmox web Shell does that),"
     echo "   the build stops half way with exit code 129. Safer:"
@@ -795,9 +842,10 @@ started=0
 [[ -z "$FROM" ]] && started=1
 for CURRENT_STEP in "${STEPS[@]}"; do
     # preflight always runs: it stops the script before a wrong ID or address is touched.
-    if [[ "$CURRENT_STEP" == preflight ]]; then step_preflight; continue; fi
+    if [[ "$CURRENT_STEP" == preflight ]]; then mark "step preflight"; step_preflight; continue; fi
     [[ "$CURRENT_STEP" == "$FROM" ]] && started=1
     (( started )) || continue
+    mark "step $CURRENT_STEP"
     "step_$CURRENT_STEP"
 done
 
@@ -810,3 +858,4 @@ if (( GO )); then
 else
     info "Test mode: nothing was changed. Run again with --go."
 fi
+if (( GO )); then mark "done checks=${CHECK_FAILS:-0}"; else mark "done test"; fi
