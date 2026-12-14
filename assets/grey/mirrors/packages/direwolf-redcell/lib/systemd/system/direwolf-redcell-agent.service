@@ -1,0 +1,17 @@
+# The red cell's Caldera agent (sandcat), started by "dw-redcell agent on".
+# Caldera runs its plays from this Kali box through it.
+[Unit]
+Description=Dire Wolf red cell: Caldera agent
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/direwolf-redcell/dw-agent
+
+[Service]
+EnvironmentFile=/etc/direwolf/redcell-agent.env
+ExecStart=/opt/direwolf-redcell/dw-agent -server ${CALDERA_URL} -group ${GROUP}
+WorkingDirectory=/opt/direwolf-redcell
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

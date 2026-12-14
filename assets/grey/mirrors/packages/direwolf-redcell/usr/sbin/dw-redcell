@@ -1,0 +1,108 @@
+#!/bin/bash
+# dw-redcell - a red cell Kali box phones home: to ForgeRange, and (if you
+# want) to Caldera, the red cell's automation server.
+#
+#   sudo dw-redcell enroll CODE     add this Kali box to the range inventory (red zone)
+#   sudo dw-redcell agent on        get Caldera's agent from the Caldera server and run it
+#   sudo dw-redcell agent off       stop it and remove it
+#   dw-redcell status               what this box is registered as, and the agent's state
+#
+# The agent is Caldera's "sandcat". It is downloaded from the Caldera server
+# itself (CALDERA_URL in /etc/direwolf/redcell.conf), never shipped in this
+# package, and it is only started when you say "agent on". Caldera then runs
+# the red cell's plays FROM this box, as root (scans need it). No Caldera
+# password or API key is stored here.
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+set -euo pipefail
+
+CONF=/etc/direwolf/redcell.conf
+AGENT_DIR=/opt/direwolf-redcell
+AGENT="$AGENT_DIR/dw-agent"
+UNIT=direwolf-redcell-agent.service
+ENV_FILE=/etc/direwolf/redcell-agent.env
+
+CALDERA_URL="http://caldera.lab:8888"
+GROUP="redcell"
+# shellcheck source=/dev/null
+[[ -r "$CONF" ]] && . "$CONF"
+
+die() { echo "dw-redcell: $*" >&2; exit 1; }
+need_root() { [[ $(id -u) = 0 ]] || die "run it with sudo"; }
+
+usage() {
+    sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+enroll() {
+    need_root
+    [[ -n "${1:-}" ]] || die "give the code from your teacher: sudo dw-redcell enroll CODE"
+    dw-register "$1" --role "Red cell Kali" --no-scan
+}
+
+agent_on() {
+    need_root
+    [[ -s /etc/direwolf/asset-name ]] || die "register first: sudo dw-redcell enroll CODE"
+    [[ "$(cat /etc/direwolf/side 2>/dev/null)" = red ]] \
+        || die "this box is registered as a team server, not red. Use a red code: sudo dw-redcell enroll CODE"
+    case "$(uname -m)" in
+        x86_64)  arch=amd64 ;;
+        aarch64) arch=arm64 ;;
+        *) die "Caldera's agent is built for amd64 and arm64; this box is $(uname -m)" ;;
+    esac
+    echo "Getting the agent from $CALDERA_URL ..."
+    install -d -m 755 "$AGENT_DIR"
+    tmp="$(mktemp "$AGENT_DIR/.dl.XXXXXX")"
+    # Caldera's own download page for its agent (the "file" and "platform"
+    # headers pick it). Plain HTTP on the range; see the README.
+    if ! curl -fsS --max-time 60 -X POST \
+            -H "file: sandcat.go" -H "platform: linux" -H "architecture: $arch" \
+            -o "$tmp" "$CALDERA_URL/file/download"; then
+        rm -f "$tmp"
+        die "could not download the agent from $CALDERA_URL (is caldera.lab up and reachable?)"
+    fi
+    [[ -s "$tmp" ]] || { rm -f "$tmp"; die "the Caldera server sent an empty file"; }
+    head -c 4 "$tmp" | cmp -s - <(printf '\177ELF') || { rm -f "$tmp"; die "the Caldera server did not send a program"; }
+    chmod 755 "$tmp"
+    mv -f "$tmp" "$AGENT"
+    printf 'CALDERA_URL=%s\nGROUP=%s\n' "$CALDERA_URL" "$GROUP" > "$ENV_FILE"
+    chmod 644 "$ENV_FILE"
+    systemctl daemon-reload
+    systemctl enable --now "$UNIT"
+    systemctl restart "$UNIT"
+    echo "Agent running in Caldera group \"$GROUP\". It shows up under Agents in Caldera."
+}
+
+agent_off() {
+    need_root
+    systemctl disable --now "$UNIT" 2>/dev/null || true
+    rm -f "$AGENT" "$ENV_FILE"
+    echo "Agent stopped and removed."
+}
+
+status() {
+    dw-register --show
+    echo
+    echo "Caldera:   $CALDERA_URL (group $GROUP)"
+    if systemctl is-active --quiet "$UNIT" 2>/dev/null; then
+        echo "Agent:     running"
+    elif [[ -x "$AGENT" ]]; then
+        echo "Agent:     installed, not running (sudo dw-redcell agent on)"
+    else
+        echo "Agent:     off (sudo dw-redcell agent on)"
+    fi
+}
+
+case "${1:-}" in
+    enroll) shift; enroll "${1:-}" ;;
+    agent)
+        case "${2:-}" in
+            on)  agent_on ;;
+            off) agent_off ;;
+            *) die "agent on or agent off" ;;
+        esac ;;
+    status) status ;;
+    -h|--help|"") usage ;;
+    *) usage; exit 1 ;;
+esac

@@ -1,0 +1,282 @@
+#!/usr/bin/python3
+# dw-register - add this server to the Dire Wolf range inventory (ForgeRange).
+#
+#   sudo dw-register CODE                     register with a one-time code from your teacher
+#   sudo dw-register CODE --role "Website"    say what this server is for
+#   sudo dw-register CODE --service dns:53/udp --service website:80
+#   sudo dw-register --dry-run                show what would be sent, send nothing
+#   dw-register --show                        what this box got last time (team, marker)
+#
+# What it sends: the host name, the machine-id, the OS, the addresses, and the
+# services this box listens on (found with "ss", plus any --service you add).
+# What it keeps: the team name and the team's marker in /etc/direwolf/. The
+# marker is not a secret: range packages plant it so the service checker can
+# see it. No password, token or key is stored on this box.
+#
+# The server it talks to is SERVER in /etc/direwolf/register.conf.
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+CONF = "/etc/direwolf/register.conf"
+STATE_DIR = "/etc/direwolf"
+PACKAGE = "direwolf-register"
+VERSION = "@VERSION@"
+
+# Ports the service checker knows. Anything else needs --service NAME:PORT.
+KNOWN_PORTS = {
+    ("tcp", 80): "website",
+    ("tcp", 443): "website",
+    ("tcp", 53): "dns",
+    ("udp", 53): "dns",
+    ("tcp", 25): "mail",
+    ("tcp", 587): "mail",
+    ("tcp", 993): "mail",
+    ("tcp", 389): "directory",
+    ("tcp", 636): "directory",
+    ("tcp", 88): "directory",
+    ("udp", 1194): "vpn",
+    ("tcp", 22): "ssh",
+}
+
+
+def read_conf(path: str) -> dict:
+    """KEY=value lines; # starts a comment."""
+    conf = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    conf[key.strip()] = value.strip().strip('"')
+    except FileNotFoundError:
+        pass
+    return conf
+
+
+def run(cmd: list) -> str:
+    """A command's output, or "" if it is missing or fails."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def os_name() -> str:
+    conf = read_conf("/etc/os-release")
+    return conf.get("PRETTY_NAME", "Linux")
+
+
+def machine_id() -> str:
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            with open(path) as f:
+                value = f.read().strip()
+            if value:
+                return value
+        except OSError:
+            continue
+    # No machine-id (rare): the host name has to do.
+    return "no-machine-id-" + socket.gethostname()
+
+
+def box_kind() -> str:
+    """vm, container, pi or other (what the inventory calls it)."""
+    try:
+        with open("/proc/device-tree/model") as f:
+            if "raspberry pi" in f.read().lower():
+                return "pi"
+    except OSError:
+        pass
+    virt = run(["systemd-detect-virt"]).strip()
+    if virt in ("lxc", "lxc-libvirt", "systemd-nspawn", "docker", "podman", "openvz"):
+        return "container"
+    if virt and virt != "none":
+        return "vm"
+    return "other"
+
+
+def addresses() -> list:
+    """Every IPv4 address but loopback, with its interface name."""
+    out = []
+    text = run(["ip", "-j", "-4", "addr", "show"])
+    try:
+        for link in json.loads(text or "[]"):
+            name = link.get("ifname", "")
+            for info in link.get("addr_info", []):
+                addr = info.get("local", "")
+                if addr and not addr.startswith("127."):
+                    out.append({"address": addr, "interface": name[:32]})
+    except ValueError:
+        pass
+    return out
+
+
+def main_address() -> str | None:
+    """The address this box uses to reach the outside (its default route)."""
+    text = run(["ip", "-4", "route", "get", "1.1.1.1"])
+    match = re.search(r"\bsrc (\d+\.\d+\.\d+\.\d+)", text)
+    return match.group(1) if match else None
+
+
+def listening() -> list:
+    """Services found listening, as {service, port, proto}."""
+    found = []
+    seen = set()
+    for proto, flag in (("tcp", "-Hltn"), ("udp", "-Hlun")):
+        for line in run(["ss", flag]).splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            local = parts[3]
+            address, _, port = local.rpartition(":")
+            if not port.isdigit():
+                continue
+            # Only listening on this box itself: not something the checker can reach.
+            if address.startswith("127.") or address in ("[::1]", "::1"):
+                continue
+            key = (proto, int(port))
+            name = KNOWN_PORTS.get(key)
+            if name and key not in seen:
+                seen.add(key)
+                found.append({"service": name, "port": key[1], "proto": proto})
+    return found
+
+
+SERVICE_RE = re.compile(r"^([a-z0-9_-]{1,30}):(\d{1,5})(?:/(tcp|udp))?$")
+
+
+def parse_service(text: str) -> dict:
+    match = SERVICE_RE.match(text.strip().lower())
+    if not match or not 1 <= int(match.group(2)) <= 65535:
+        raise argparse.ArgumentTypeError(
+            f"'{text}' is not NAME:PORT or NAME:PORT/udp (for example website:8080 or dns:53/udp)")
+    return {"service": match.group(1), "port": int(match.group(2)), "proto": match.group(3) or "tcp"}
+
+
+def build_box(args) -> dict:
+    services = [] if args.no_scan else listening()
+    for extra in args.service or []:
+        if not any(s["port"] == extra["port"] and s["proto"] == extra["proto"]
+                   and s["service"] == extra["service"] for s in services):
+            services.append(extra)
+    return {
+        "code": args.code or "",
+        "hostname": socket.gethostname().split(".")[0][:63],
+        "machine_id": machine_id()[:64],
+        "kind": box_kind(),
+        "platform": os_name()[:120],
+        "role": (args.role or "")[:120],
+        "login_user": (os.environ.get("SUDO_USER") or "")[:32],
+        "mgmt_address": main_address(),
+        "addresses": addresses()[:16],
+        "services": services[:20],
+        "package": PACKAGE,
+        "package_version": VERSION,
+    }
+
+
+def send(server: str, box: dict) -> dict:
+    url = server.rstrip("/") + "/api/enroll"
+    data = json.dumps(box).encode()
+    request = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError as err:
+        try:
+            detail = json.loads(err.read().decode()).get("detail")
+        except ValueError:
+            detail = None
+        if isinstance(detail, list):
+            detail = "; ".join(str(d.get("msg", d)) for d in detail)
+        sys.exit(f"ForgeRange said no ({err.code}): {detail or err.reason}")
+    except (urllib.error.URLError, OSError) as err:
+        sys.exit(f"Could not reach {url}: {err}\n"
+                 "Check: does this box use the range DNS? Can it reach register.lab on that port?")
+
+
+def save(answer: dict) -> None:
+    os.makedirs(STATE_DIR, exist_ok=True)
+    values = {
+        "asset-name": answer.get("asset_name") or "",
+        "team": answer.get("team") or "",
+        "marker": answer.get("marker") or "",
+        "side": answer.get("side") or "",
+    }
+    for name, value in values.items():
+        path = os.path.join(STATE_DIR, name)
+        if not value:
+            if os.path.exists(path):
+                os.remove(path)
+            continue
+        with open(path, "w") as f:
+            f.write(value + "\n")
+        os.chmod(path, 0o644)
+
+
+def show() -> None:
+    for name in ("asset-name", "side", "team", "marker"):
+        path = os.path.join(STATE_DIR, name)
+        try:
+            with open(path) as f:
+                print(f"{name:11} {f.read().strip()}")
+        except OSError:
+            print(f"{name:11} (none)")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Add this server to the range inventory with a one-time code from your teacher.")
+    parser.add_argument("code", nargs="?", help="the one-time code, like KQ7M-4TXA-PH9C")
+    parser.add_argument("--role", help='what this server is for, like "Company website"')
+    parser.add_argument("--service", action="append", type=parse_service, metavar="NAME:PORT[/udp]",
+                        help="a service the scan does not know (repeat for more)")
+    parser.add_argument("--no-scan", action="store_true", help="send only the --service lines")
+    parser.add_argument("--server", help="ForgeRange's enrollment address (default: SERVER in " + CONF + ")")
+    parser.add_argument("--dry-run", action="store_true", help="show what would be sent; send nothing")
+    parser.add_argument("--show", action="store_true", help="show what this box got last time")
+    args = parser.parse_args()
+
+    if args.show:
+        show()
+        return
+
+    box = build_box(args)
+    if args.dry_run:
+        box["code"] = "(hidden)" if box["code"] else "(none)"
+        print(json.dumps(box, indent=2))
+        return
+
+    if not args.code:
+        parser.error("give the code from your teacher: sudo dw-register CODE")
+    if os.geteuid() != 0:
+        sys.exit("Run it with sudo: it saves the team's marker in /etc/direwolf.")
+
+    server = args.server or read_conf(CONF).get("SERVER") or "http://register.lab:8090"
+    answer = send(server, box)
+    save(answer)
+
+    print(f"Registered as {answer.get('asset_name')} ({'new' if answer.get('created') else 'updated'}).")
+    if answer.get("team"):
+        print(f"Team: {answer['team']}   Marker: {answer.get('marker')}")
+    else:
+        print(f"Zone: {answer.get('zone')}")
+    print(f"Services sent: {answer.get('services', 0)}. Run it again (with a new code) after you add one.")
+
+
+if __name__ == "__main__":
+    main()
