@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""dw-site-starter: put the starter company website in /var/www/html.
+
+    sudo dw-site-starter install     (apt runs this for you)
+    sudo dw-site-starter marker      (put the team's marker back in the pages)
+
+The site gets the team's name (/etc/direwolf/team) and the team's marker
+(/etc/direwolf/marker). The range's service checker looks for the marker on
+the front page, so keep the line in the page footer.
+
+It never overwrites the team's own pages: the starter goes in only when the
+front page is missing or still Apache's default page. "marker" only fixes the
+marker line in pages that have one.
+
+DW_SITE_CLEAN=1 leaves out the junk (backup.zip, files/ with directory listing).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+STARTER = Path("/usr/share/dw-site-starter/site")
+WEB_ROOT = Path("/var/www/html")
+MARKER_FILE = Path("/etc/direwolf/marker")
+TEAM_FILE = Path("/etc/direwolf/team")
+APACHE_CONF = Path("/etc/apache2/conf-available/dw-site-starter.conf")
+
+# The footer line the checker reads. The marker is the part in quotes.
+MARKER_LINE = re.compile(r'(<p class="dw-marker">Site code: )([^<]*)(</p>)')
+
+APACHE_SETTING = """# dw-site-starter: the vendor left directory listing on for files/.
+# (Tier 3: find it and turn it off.)
+<Directory /var/www/html/files>
+    Options +Indexes
+</Directory>
+"""
+
+
+def read_one_line(path: Path) -> str:
+    """The first line of a small file, or an empty string."""
+    try:
+        return path.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def team_values() -> tuple[str, str]:
+    """The team's marker and name. Stops when dw-register was not run."""
+    marker = read_one_line(MARKER_FILE)
+    if not marker:
+        print("dw-site-starter: this server has no team marker yet.", file=sys.stderr)
+        print("Run dw-register first:   sudo dw-register CODE", file=sys.stderr)
+        print("Then run this again:     sudo dw-site-starter install", file=sys.stderr)
+        sys.exit(1)
+    team = read_one_line(TEAM_FILE) or "Our Company"
+    return marker, team
+
+
+def is_default_page(page: Path) -> bool:
+    """True when the front page is missing or still Apache's own page."""
+    if not page.exists():
+        return True
+    text = page.read_text(encoding="utf-8", errors="replace")
+    return "Apache2 Default Page" in text or "It works!" in text
+
+
+def fill(text: str, marker: str, team: str) -> str:
+    return text.replace("{{MARKER}}", marker).replace("{{TEAM}}", team)
+
+
+def copy_site(marker: str, team: str) -> None:
+    """Copy the starter pages into the web root, with the team's values."""
+    for source in sorted(STARTER.rglob("*")):
+        target = WEB_ROOT / source.relative_to(STARTER)
+        if source.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.suffix in (".html", ".css", ".txt"):
+            target.write_text(fill(source.read_text(encoding="utf-8"), marker, team), encoding="utf-8")
+        else:
+            shutil.copyfile(source, target)
+    print(f"dw-site-starter: the starter site is in {WEB_ROOT}.")
+
+
+def leave_junk(marker: str) -> None:
+    """The planted mess: a backup of the site in the web root, and a files/
+    folder that Apache lists for anyone who asks."""
+    backup = WEB_ROOT / "backup.zip"
+    with zipfile.ZipFile(backup, "w") as archive:
+        for page in sorted(WEB_ROOT.glob("*.html")):
+            archive.write(page, f"site/{page.name}")
+        archive.writestr("site/NOTES.txt", f"Old site backup. Site code {marker}.\n")
+    files = WEB_ROOT / "files"
+    files.mkdir(exist_ok=True)
+    (files / "price-list-old.txt").write_text(f"Price list (old, do not publish). Site code {marker}.\n",
+                                              encoding="utf-8")
+    (files / "staff-phone-list.txt").write_text("Front desk ext 100\nIT help ext 150\n", encoding="utf-8")
+    APACHE_CONF.write_text(APACHE_SETTING, encoding="utf-8")
+    subprocess.run(["a2enconf", "-q", "dw-site-starter"], check=False)
+
+
+def reload_apache() -> None:
+    subprocess.run(["systemctl", "reload-or-restart", "apache2"], check=False)
+
+
+def set_marker(marker: str) -> int:
+    """Put the marker back in every page that has the footer line."""
+    changed = 0
+    for page in sorted(WEB_ROOT.glob("*.html")):
+        text = page.read_text(encoding="utf-8", errors="replace")
+        new = MARKER_LINE.sub(lambda m: m.group(1) + marker + m.group(3), text)
+        if new != text:
+            page.write_text(new, encoding="utf-8")
+            changed += 1
+    marker_txt = WEB_ROOT / "dw-marker.txt"
+    marker_txt.write_text(marker + "\n", encoding="utf-8")
+    return changed
+
+
+def install() -> None:
+    marker, team = team_values()
+    WEB_ROOT.mkdir(parents=True, exist_ok=True)
+    if is_default_page(WEB_ROOT / "index.html"):
+        copy_site(marker, team)
+        if os.environ.get("DW_SITE_CLEAN") != "1":
+            leave_junk(marker)
+    else:
+        print("dw-site-starter: your front page is already your own, so it was left alone.")
+    set_marker(marker)
+    reload_apache()
+    print("Check it:   curl -s localhost | grep 'Site code'")
+
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0:
+        print("Run it with sudo.", file=sys.stderr)
+        return 1
+    command = argv[1] if len(argv) > 1 else "install"
+    if command == "install":
+        install()
+        return 0
+    if command == "marker":
+        marker, _ = team_values()
+        print(f"dw-site-starter: marker set in {set_marker(marker)} page(s).")
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

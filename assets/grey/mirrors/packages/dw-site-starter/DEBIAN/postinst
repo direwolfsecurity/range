@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    # Without a team marker it says what to run, and apt keeps working.
+    /usr/sbin/dw-site-starter install || echo "dw-site-starter: not set up yet (see above)."
+fi
+exit 0
