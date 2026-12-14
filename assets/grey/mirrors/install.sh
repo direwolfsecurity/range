@@ -160,6 +160,15 @@ fi
 # ---------------------------------------------------------------------------
 # --check
 # ---------------------------------------------------------------------------
+# Is at least one signature on a package list good with this keyring? Debian signs with two keys
+# (this release's and the next one's); an older keyring may know only one. plain gpgv calls that
+# a failure, apt does not. So ask gpgv for its details and look for one VALIDSIG.
+good_signature() {   # $1 keyring, $2 file
+    local status
+    status="$(gpgv --status-fd 1 --keyring "$1" "$2" 2>/dev/null || true)"
+    grep -q '^\[GNUPG:\] VALIDSIG' <<< "$status"
+}
+
 check() {
     local problems=0 code tmp hits misses stale
 
@@ -203,7 +212,7 @@ check() {
         if [[ "$code" != 200 ]]; then
             printf '   CHECK  %-25s %s: HTTP %s (502 = not in the copy yet, and the internet is not there)\n' "$host" "$path" "$code"
             problems=$((problems + 1))
-        elif [[ "$ring" != "-" ]] && ! gpgv --keyring "$ring" "$tmp" >/dev/null 2>&1; then
+        elif [[ "$ring" != "-" ]] && ! good_signature "$ring" "$tmp"; then
             printf '   CHECK  %-25s %s: 200, but the signature did NOT check out\n' "$host" "$path"
             problems=$((problems + 1))
         elif [[ "$path" == /pypi/* ]] && ! grep -q "/pypi-files/" "$tmp"; then
