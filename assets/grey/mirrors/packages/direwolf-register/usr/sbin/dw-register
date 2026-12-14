@@ -266,7 +266,7 @@ def main() -> None:
     if os.geteuid() != 0:
         sys.exit("Run it with sudo: it saves the team's marker in /etc/direwolf.")
 
-    server = args.server or read_conf(CONF).get("SERVER") or "http://register.lab:8090"
+    server = args.server or read_conf(CONF).get("SERVER") or "http://register.lab"
     answer = send(server, box)
     save(answer)
 

@@ -155,8 +155,8 @@ are the folders in `packages/` (see `packages/README.md`).
   `/etc/direwolf-repo`, root only). The key never leaves the server. Back that folder up: a new key
   means every box runs `setup.sh` again.
 - **Offline.** Building needs only `dpkg-deb`, `apt-ftparchive` and `gpg`, which come from the mirror.
-- **Settings** are in `repo.conf`: the repo address, ForgeRange's enrollment door (`ENROLL_URL`,
-  default `http://register.lab:8090`) and Caldera (`CALDERA_URL`, `CALDERA_GROUP`). They are written
+- **Settings** are in `repo.conf`: the repo address, ForgeRange's registration address (`ENROLL_URL`,
+  default `http://register.lab`, ForgeRange on plain port 80) and Caldera (`CALDERA_URL`, `CALDERA_GROUP`). They are written
   into the packages when they are built.
 
 On mirror.lab (`pct enter 115` first), after `install.sh --go` (it adds the `/direwolf/` location):
