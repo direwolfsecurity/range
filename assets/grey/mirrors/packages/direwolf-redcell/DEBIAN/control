@@ -1,0 +1,13 @@
+Package: direwolf-redcell
+Version: 0.1.0
+Architecture: all
+Maintainer: Dire Wolf Security <range@direwolfsecurity.com>
+Depends: direwolf-register (>= 0.1.0), curl, systemd
+Section: admin
+Priority: optional
+Homepage: https://github.com/direwolfsecurity/range
+Description: red cell Kali box phones home to ForgeRange and Caldera
+ dw-redcell enrolls a Kali box in the range inventory (red zone) with a
+ one-time code, and can run the red cell's Caldera agent, downloaded from
+ the range's own Caldera server, so Caldera runs its plays from this box.
+ The agent only starts on "dw-redcell agent on". No keys are stored.

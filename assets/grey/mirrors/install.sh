@@ -467,6 +467,18 @@ $(common_block)
         default_type text/plain;
         try_files /closed-mode.conf =404;
     }
+    # The range's own packages (repo.sh): direwolf-register, direwolf-redcell ... Signed with
+    # a key made on this server. Not proxied, not cached: plain files from the web folder.
+    location /direwolf/ {
+        proxy_cache off;
+        autoindex on;
+        types {
+            text/plain  sh txt asc conf;
+            application/vnd.debian.binary-package  deb;
+        }
+        default_type application/octet-stream;
+        try_files \$uri \$uri/ =404;
+    }
 
 $(repo_block /ubuntu/ "\$direwolf_ubuntu_upstream" "\$direwolf_ubuntu_host")
     # arm64 and other non-PC architectures (Ubuntu on a Raspberry Pi, for example).
@@ -502,7 +514,7 @@ $(tls_block files.pythonhosted.org)
 
     # Anything else: this is not an open proxy.
     location / {
-        return 404 "Only /ubuntu/, /ubuntu-ports/ and /pypi/ live here.\n";
+        return 404 "Only /ubuntu/, /ubuntu-ports/, /pypi/ and /direwolf/ live here.\n";
     }
 }
 

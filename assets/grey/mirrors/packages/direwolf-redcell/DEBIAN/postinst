@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    echo
+    echo "direwolf-redcell is installed. Next:"
+    echo "    sudo dw-redcell enroll CODE     (the red code from your teacher)"
+    echo "    sudo dw-redcell agent on        (only if this box runs Caldera's plays)"
+    echo
+fi
+exit 0

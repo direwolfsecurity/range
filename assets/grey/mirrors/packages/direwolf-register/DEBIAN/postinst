@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    echo
+    echo "direwolf-register is installed. Next:"
+    echo "    sudo dw-register CODE"
+    echo "with the one-time code from your teacher. See what it would send first:"
+    echo "    sudo dw-register --dry-run"
+    echo
+fi
+exit 0

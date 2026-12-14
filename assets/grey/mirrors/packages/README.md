@@ -1,0 +1,33 @@
+# Our own packages
+
+Each folder here becomes one `.deb` in the range's own repo, `http://mirror.lab/direwolf/`,
+when `repo.sh --go` runs on mirror.lab (see `../README.md`, "Our own packages").
+
+| Package | For | What it does |
+|---|---|---|
+| `direwolf-register` | every team server | `sudo dw-register CODE` adds the box to ForgeRange's Range inventory and its team, and saves the team's marker in `/etc/direwolf/marker` |
+| `direwolf-redcell` | red cell Kali boxes | `sudo dw-redcell enroll CODE` (red zone), then `sudo dw-redcell agent on` runs Caldera's agent, downloaded from caldera.lab |
+
+## Add a package
+
+1. Make a folder named after the package: `packages/dw-site-starter/`.
+2. Put the files where they go on the box: `packages/dw-site-starter/usr/share/...`, `etc/...`.
+3. Add `DEBIAN/control` (copy one from `direwolf-register`). Architecture `all` for scripts and data.
+   Packages that need the team's marker: `Depends: direwolf-register`.
+4. Scripts that run on install go in `DEBIAN/postinst` (mode 755). Settings files the teacher may
+   edit go in `DEBIAN/conffiles`, so an upgrade does not overwrite them.
+5. On mirror.lab: `git pull`, then `sudo bash repo.sh --go`.
+
+**Change a package? Raise its `Version:`**, or apt on the boxes won't see the change.
+
+## Rules
+
+- **No keys, passwords or tokens in a package.** Everything here is public. A box proves who it is
+  with a one-time code from ForgeRange, which is never stored.
+- **The team marker is not a secret.** `/etc/direwolf/marker` is written by `dw-register`. A package
+  that plants it (a web page, a seeded record) reads it from there in its `postinst`, and stops with
+  "run dw-register first" when it is missing. Re-planting after a scrub = reinstall the package.
+- **Placeholders** are filled in by `repo.sh` from `../repo.conf` when the package is built:
+  `@ENROLL_URL@`, `@CALDERA_URL@`, `@CALDERA_GROUP@`, `@REPO_URL@`, and `@VERSION@` (the package's own).
+  Other schools change `repo.conf`, not the packages.
+- GPL-3.0. Stdlib Python 3.9+ or POSIX shell, so one package works on Ubuntu, Debian, Kali and Pi OS.

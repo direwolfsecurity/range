@@ -144,6 +144,44 @@ trusted it. Why is that safe here? (apt checks the signature, and the mirror can
 attacker who controls DNS still be able to do? (Hold back security updates, or watch which packages each box
 asks for. Debian's expiry dates are there to stop the first one: what did we have to turn off in CLOSED mode?)
 
+## Our own packages (`repo.sh`)
+
+The mirror hands out other people's packages. `repo.sh` hands out ours, from the same server at
+`http://mirror.lab/direwolf/`: `direwolf-register` (team servers add themselves to ForgeRange) and
+`direwolf-redcell` (red cell Kali boxes phone home to ForgeRange and Caldera). The package sources
+are the folders in `packages/` (see `packages/README.md`).
+
+- **Signed.** `repo.sh` makes an ed25519 signing key on mirror.lab the first time (in
+  `/etc/direwolf-repo`, root only). The key never leaves the server. Back that folder up: a new key
+  means every box runs `setup.sh` again.
+- **Offline.** Building needs only `dpkg-deb`, `apt-ftparchive` and `gpg`, which come from the mirror.
+- **Settings** are in `repo.conf`: the repo address, ForgeRange's registration address (`ENROLL_URL`,
+  default `http://register.lab`, ForgeRange on plain port 80) and Caldera (`CALDERA_URL`, `CALDERA_GROUP`). They are written
+  into the packages when they are built.
+
+On mirror.lab (`pct enter 115` first), after `install.sh --go` (it adds the `/direwolf/` location):
+
+```bash
+cd /opt/direwolf/range/assets/grey/mirrors
+sudo bash repo.sh          # test mode: shows what it would do
+sudo bash repo.sh --go     # key (first time), build, sign, publish, check
+sudo bash repo.sh --check  # later: is it all there?
+```
+
+`--go` ends with the key's fingerprint. Write it on the board: students compare it with what
+`setup.sh` prints.
+
+`register.lab` must point at ForgeRange: `sudo bash repo.sh --registrar` prints the two commands for
+the root primary.
+
+On a box (Ubuntu, Debian, Kali, Pi OS):
+
+```bash
+curl -fsSO http://mirror.lab/direwolf/setup.sh && sudo sh setup.sh
+sudo apt install direwolf-register      # Kali red cell: direwolf-redcell
+sudo dw-register CODE                   # the one-time code from the team's page in ForgeRange
+```
+
 ## Check it
 
 ```bash
