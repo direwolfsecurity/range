@@ -1,0 +1,14 @@
+Package: dw-site-starter
+Version: 0.1.0
+Architecture: all
+Maintainer: Dire Wolf Security <range@direwolfsecurity.com>
+Depends: apache2, python3 (>= 3.9), direwolf-register
+Section: web
+Priority: optional
+Homepage: https://github.com/direwolfsecurity/range
+Description: starter company website for a Dire Wolf range team (ladder Tier 3)
+ Puts a plain company website in /var/www/html with the team's name and the
+ team's marker (from /etc/direwolf/marker), which the range's service checker
+ looks for. Like many vendor packages, it also leaves junk behind on purpose:
+ a backup.zip in the web root and a files/ folder with directory listing on.
+ Install with DW_SITE_CLEAN=1 to leave the junk out.

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+# Removing the package takes away its Apache setting. The site's pages stay:
+# they are the team's work now.
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if command -v a2disconf >/dev/null 2>&1; then
+        a2disconf -q dw-site-starter >/dev/null 2>&1 || true
+        systemctl reload apache2 >/dev/null 2>&1 || true
+    fi
+    rm -f /etc/apache2/conf-available/dw-site-starter.conf
+fi
+exit 0
