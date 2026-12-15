@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""dw_dns - a DNS server answers a question, and (optionally) with the right address.
+
+    dw_dns --server ADDRESS --name www.team.lab [--type A|SOA|NS|MX] [--expect 192.168.105.80]
+           [--tcp] [--timeout 5]
+
+Builds the DNS packet by hand (no extra packages), so it is also a short lesson in what a DNS
+question looks like on the wire. Nagios plugin rules: one line, exit 0 OK, 2 CRITICAL, 3 UNKNOWN.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import argparse
+import random
+import socket
+import struct
+import sys
+
+TYPES = {"A": 1, "NS": 2, "SOA": 6, "MX": 15}
+
+
+def question(name, qtype, qid):
+    """Header (id, flags: recursion desired, 1 question) + the name as labels + type + class IN."""
+    header = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0)
+    labels = b""
+    for part in name.strip(".").split("."):
+        labels += bytes([len(part)]) + part.encode("ascii")
+    return header + labels + b"\x00" + struct.pack(">HH", qtype, 1)
+
+
+def skip_name(data, i):
+    """Step past a name in a DNS message (plain labels or a compression pointer)."""
+    while True:
+        length = data[i]
+        if length == 0:
+            return i + 1
+        if length & 0xC0 == 0xC0:
+            return i + 2
+        i += 1 + length
+
+
+def answers(data, qid):
+    """[(type, rdata bytes)] from the answer section. Raises ValueError on a bad reply."""
+    rid, flags, qd, an, _ns, _ar = struct.unpack(">HHHHHH", data[:12])
+    if rid != qid:
+        raise ValueError("reply id does not match")
+    rcode = flags & 0x0F
+    if rcode:
+        raise ValueError({1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 5: "REFUSED"}.get(rcode, "rcode %d" % rcode))
+    i = 12
+    for _ in range(qd):
+        i = skip_name(data, i) + 4
+    out = []
+    for _ in range(an):
+        i = skip_name(data, i)
+        rtype, _cls, _ttl, length = struct.unpack(">HHIH", data[i:i + 10])
+        i += 10
+        out.append((rtype, data[i:i + length]))
+        i += length
+    return out
+
+
+def ask(server, packet, use_tcp, timeout):
+    if use_tcp:
+        with socket.create_connection((server, 53), timeout=timeout) as s:
+            s.sendall(struct.pack(">H", len(packet)) + packet)
+            size = struct.unpack(">H", s.recv(2))[0]
+            data = b""
+            while len(data) < size:
+                chunk = s.recv(size - len(data))
+                if not chunk:
+                    break
+                data += chunk
+            return data
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(timeout)
+        s.sendto(packet, (server, 53))
+        return s.recv(4096)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--server", required=True)
+    p.add_argument("--name", required=True)
+    p.add_argument("--type", default="A", choices=sorted(TYPES))
+    p.add_argument("--expect", help="for type A: this address must be in the answer")
+    p.add_argument("--tcp", action="store_true")
+    p.add_argument("--timeout", type=float, default=5)
+    a = p.parse_args()
+    qid = random.randint(0, 0xFFFF)
+    qtype = TYPES[a.type]
+    how = "tcp" if a.tcp else "udp"
+    try:
+        found = [r for r in answers(ask(a.server, question(a.name, qtype, qid), a.tcp, a.timeout), qid)
+                 if r[0] == qtype]
+    except (OSError, ValueError, struct.error, IndexError) as e:
+        print("CRITICAL - %s %s from %s over %s: %s" % (a.type, a.name, a.server, how, e or type(e).__name__))
+        return 2
+    if not found:
+        print("CRITICAL - %s answered, but no %s record for %s" % (a.server, a.type, a.name))
+        return 2
+    if a.type == "A":
+        addresses = [socket.inet_ntoa(rdata) for _t, rdata in found if len(rdata) == 4]
+        if a.expect and a.expect not in addresses:
+            print("CRITICAL - %s says %s is %s, expected %s" % (a.server, a.name, ", ".join(addresses), a.expect))
+            return 2
+        print("OK - %s says %s is %s (%s)" % (a.server, a.name, ", ".join(addresses), how))
+        return 0
+    print("OK - %s has a %s record for %s (%s)" % (a.server, a.type, a.name, how))
+    return 0
+
+
+sys.exit(main())

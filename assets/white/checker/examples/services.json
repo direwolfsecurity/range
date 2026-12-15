@@ -1,0 +1,29 @@
+{
+  "path_key": "company-ladder",
+  "version": "1.1.0",
+  "teams": [
+    {
+      "team_id": "00000000-0000-0000-0000-000000000101",
+      "name": "Alpha",
+      "seat": 101,
+      "services": [
+        {"id": "website", "title": "Company website", "address_template": "192.168.{seat}.80",
+         "address": "192.168.101.80", "ports": ["tcp/80"], "source": "grey", "ping": true,
+         "step_id": "tier-3", "changed_in": "tier-3", "since": "2026-12-14T15:00:00Z"},
+        {"id": "dns", "title": "Public DNS", "address_template": "192.168.{seat}.53",
+         "address": "192.168.101.53", "ports": ["tcp/53", "udp/53"], "source": "grey", "ping": true,
+         "step_id": "tier-4", "changed_in": "tier-4", "since": "2026-12-14T16:00:00Z"}
+      ]
+    },
+    {
+      "team_id": "00000000-0000-0000-0000-000000000105",
+      "name": "Bravo",
+      "seat": 105,
+      "services": [
+        {"id": "website", "title": "Company website", "address_template": "192.168.{seat}.80",
+         "address": "192.168.105.80", "ports": ["tcp/80"], "source": "grey", "ping": true,
+         "step_id": "tier-3", "changed_in": "tier-3", "since": "2026-12-14T15:30:00Z"}
+      ]
+    }
+  ]
+}

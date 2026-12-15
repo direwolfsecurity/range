@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""dw_ping - level 1: does the address answer a ping?
+
+    dw_ping ADDRESS [--count 2] [--wait 2]
+
+Like every checker plugin, it follows the Nagios plugin rules: print ONE line, then exit
+0 OK, 1 WARNING, 2 CRITICAL or 3 UNKNOWN. Uses the system's ping command.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import argparse
+import subprocess
+import sys
+
+p = argparse.ArgumentParser()
+p.add_argument("address")
+p.add_argument("--count", type=int, default=2)
+p.add_argument("--wait", type=int, default=2, help="seconds to wait for each answer")
+a = p.parse_args()
+
+try:
+    r = subprocess.run(["ping", "-n", "-c", str(a.count), "-W", str(a.wait), a.address],
+                       capture_output=True, text=True, timeout=a.count * a.wait + 5)
+except (OSError, subprocess.TimeoutExpired) as e:
+    print("UNKNOWN - could not run ping: %s" % e)
+    sys.exit(3)
+if r.returncode == 0:
+    print("OK - %s answers ping" % a.address)
+    sys.exit(0)
+print("CRITICAL - %s does not answer ping" % a.address)
+sys.exit(2)

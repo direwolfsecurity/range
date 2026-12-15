@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# check_banner - an example of your own check, in bash, with nothing to install.
+# Connects to ADDRESS:PORT and reads the first line the server sends (its banner).
+# Passes if that line holds TEXT.
+#
+#   check_banner ADDRESS PORT TEXT
+#
+# The rules every check follows (the same as Nagios plugins):
+#   - print ONE line saying what you found
+#   - exit 0 = OK, 1 = WARNING, 2 = CRITICAL (down or wrong), 3 = UNKNOWN (the check itself broke)
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+address="$1"; port="$2"; text="$3"
+if [[ -z "$address" || -z "$port" || -z "$text" ]]; then
+    echo "UNKNOWN - usage: check_banner ADDRESS PORT TEXT"
+    exit 3
+fi
+
+# bash can open a TCP connection by itself: /dev/tcp/HOST/PORT
+if ! exec 3<>"/dev/tcp/$address/$port" 2>/dev/null; then
+    echo "CRITICAL - nothing answered on $address:$port"
+    exit 2
+fi
+read -r -t 5 banner <&3
+exec 3>&-
+
+if [[ "$banner" == *"$text"* ]]; then
+    echo "OK - $address:$port says: ${banner:0:80}"
+    exit 0
+fi
+echo "CRITICAL - $address:$port banner does not mention $text"
+exit 2

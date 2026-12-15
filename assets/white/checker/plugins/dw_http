@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""dw_http - a web page answers, with the right status code, and (optionally) holds some text.
+
+    dw_http --host ADDRESS [--port 80] [--path /] [--expect 200,301] [--contains TEXT]
+            [--tls] [--ca FILE | --insecure] [--hostname www.team.lab] [--timeout 8]
+
+--tls       use HTTPS. The certificate must be valid for --hostname and signed by --ca
+            (the range CA) or a system CA, unless --insecure.
+--hostname  the name to ask for (Host header and TLS name). Default: --host.
+--contains  the page body must hold this text (the team's marker, for integrity).
+
+Nagios plugin rules: one line, exit 0 OK, 2 CRITICAL, 3 UNKNOWN.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import argparse
+import http.client
+import socket
+import ssl
+import sys
+
+p = argparse.ArgumentParser()
+p.add_argument("--host", required=True)
+p.add_argument("--port", type=int)
+p.add_argument("--path", default="/")
+p.add_argument("--expect", default="200", help="status codes that pass, comma separated")
+p.add_argument("--contains")
+p.add_argument("--tls", action="store_true")
+p.add_argument("--ca")
+p.add_argument("--insecure", action="store_true")
+p.add_argument("--hostname")
+p.add_argument("--timeout", type=float, default=8)
+a = p.parse_args()
+
+name = a.hostname or a.host
+port = a.port or (443 if a.tls else 80)
+where = "%s://%s:%d%s" % ("https" if a.tls else "http", name, port, a.path)
+try:
+    if a.tls:
+        if a.insecure:
+            context = ssl._create_unverified_context()
+        else:
+            context = ssl.create_default_context(cafile=a.ca) if a.ca else ssl.create_default_context()
+        conn = http.client.HTTPSConnection(a.host, port, timeout=a.timeout, context=context)
+        # Connect by address but check the certificate against the name.
+        conn.sock = context.wrap_socket(socket.create_connection((a.host, port), timeout=a.timeout),
+                                        server_hostname=name)
+    else:
+        conn = http.client.HTTPConnection(a.host, port, timeout=a.timeout)
+    conn.request("GET", a.path, headers={"Host": name, "User-Agent": "dw-checker/1"})
+    r = conn.getresponse()
+    body = r.read(1024 * 1024).decode("utf-8", "replace")
+    conn.close()
+except ssl.SSLCertVerificationError as e:
+    print("CRITICAL - %s: certificate not valid: %s" % (where, e.verify_message))
+    sys.exit(2)
+except (OSError, http.client.HTTPException) as e:
+    print("CRITICAL - %s: %s" % (where, e or type(e).__name__))
+    sys.exit(2)
+
+wanted = [w.strip() for w in a.expect.split(",") if w.strip()]
+if str(r.status) not in wanted:
+    print("CRITICAL - %s answered %d, expected %s" % (where, r.status, a.expect))
+    sys.exit(2)
+if a.contains and a.contains not in body:
+    print("CRITICAL - %s answered %d but the page does not hold the expected text" % (where, r.status))
+    sys.exit(2)
+print("OK - %s answered %d%s" % (where, r.status, " with the expected text" if a.contains else ""))
+sys.exit(0)

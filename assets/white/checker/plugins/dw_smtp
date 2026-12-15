@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""dw_smtp - a mail server says hello, and (optionally) accepts mail for an address.
+
+    dw_smtp --host ADDRESS [--port 25] [--rcpt boss@team.lab] [--from checker@white.lab] [--timeout 8]
+
+Without --rcpt: the 220 banner and an EHLO answer (health).
+With --rcpt: also MAIL FROM and RCPT TO must be accepted. Nothing is sent: it says RSET before DATA.
+Nagios plugin rules: one line, exit 0 OK, 2 CRITICAL, 3 UNKNOWN.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import argparse
+import smtplib
+import sys
+
+p = argparse.ArgumentParser()
+p.add_argument("--host", required=True)
+p.add_argument("--port", type=int, default=25)
+p.add_argument("--rcpt")
+p.add_argument("--from", dest="sender", default="checker@white.lab")
+p.add_argument("--helo", default="checker.white.lab")
+p.add_argument("--timeout", type=float, default=8)
+a = p.parse_args()
+
+try:
+    s = smtplib.SMTP(timeout=a.timeout)
+    code, banner = s.connect(a.host, a.port)
+    if code != 220:
+        print("CRITICAL - %s banner was %d" % (a.host, code))
+        sys.exit(2)
+    code, _ = s.ehlo(a.helo)
+    if code != 250:
+        print("CRITICAL - %s did not accept EHLO (%d)" % (a.host, code))
+        sys.exit(2)
+    if a.rcpt:
+        code, text = s.mail(a.sender)
+        if code != 250:
+            print("CRITICAL - %s refused MAIL FROM (%d)" % (a.host, code))
+            sys.exit(2)
+        code, text = s.rcpt(a.rcpt)
+        if code not in (250, 251):
+            print("CRITICAL - %s refused mail for %s (%d %s)" % (a.host, a.rcpt, code, text.decode(errors="replace")[:80]))
+            sys.exit(2)
+        s.rset()
+    s.quit()
+except (OSError, smtplib.SMTPException) as e:
+    print("CRITICAL - smtp on %s:%d: %s" % (a.host, a.port, e or type(e).__name__))
+    sys.exit(2)
+name = banner.decode(errors="replace").split()[0] if banner else a.host
+if a.rcpt:
+    print("OK - %s (%s) accepts mail for %s" % (a.host, name, a.rcpt))
+else:
+    print("OK - %s (%s) says hello" % (a.host, name))
+sys.exit(0)

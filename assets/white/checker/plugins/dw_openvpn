@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""dw_openvpn - an OpenVPN server (UDP) answers the first packet of a handshake.
+
+    dw_openvpn --host ADDRESS [--port 1194] [--timeout 5]
+
+Sends P_CONTROL_HARD_RESET_CLIENT_V2 (opcode 7) and waits for P_CONTROL_HARD_RESET_SERVER_V2
+(opcode 8). A server with tls-auth or tls-crypt stays silent to strangers on purpose: for that,
+write a check that uses the team's static key (see the README, "Write your own check").
+Nagios plugin rules: one line, exit 0 OK, 2 CRITICAL, 3 UNKNOWN.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import argparse
+import os
+import socket
+import sys
+
+
+def hello():
+    """opcode 7, key id 0 -> first byte 0x38; then our session id, no acks, packet id 0."""
+    return bytes([7 << 3]) + os.urandom(8) + b"\x00" + b"\x00\x00\x00\x00"
+
+
+p = argparse.ArgumentParser()
+p.add_argument("--host", required=True)
+p.add_argument("--port", type=int, default=1194)
+p.add_argument("--timeout", type=float, default=5)
+a = p.parse_args()
+
+try:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(a.timeout)
+        s.sendto(hello(), (a.host, a.port))
+        reply = s.recv(2048)
+except socket.timeout:
+    print("CRITICAL - udp/%d on %s: no answer (down, filtered, or tls-auth on)" % (a.port, a.host))
+    sys.exit(2)
+except OSError as e:
+    print("CRITICAL - udp/%d on %s: %s" % (a.port, a.host, e))
+    sys.exit(2)
+if reply and reply[0] >> 3 == 8:
+    print("OK - OpenVPN on %s:%d started a handshake" % (a.host, a.port))
+    sys.exit(0)
+print("CRITICAL - udp/%d on %s answered, but not like OpenVPN" % (a.port, a.host))
+sys.exit(2)

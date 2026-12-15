@@ -1,0 +1,15 @@
+{
+  "service": "specialty",
+  "title": "Specialty server",
+  "about": "Each team runs a different app, so set specialty_port and specialty_path per team (checker vars set TEAM specialty_port 8080). Integrity (a seeded record) needs one check per app: put a specialty file in /etc/checker/checks to replace this one, or give each app its own service id.",
+  "vars": {"specialty_port": "80", "specialty_path": "/"},
+  "levels": {
+    "handshake": [
+      {"plugin": "dw_tcp", "args": ["--host", "{address}", "--port", "{specialty_port}"]}
+    ],
+    "health": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--port", "{specialty_port}", "--path", "{specialty_path}",
+                                      "--expect", "200,301,302,303,307,308"]}
+    ]
+  }
+}

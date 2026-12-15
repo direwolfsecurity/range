@@ -18,6 +18,9 @@ Expected here:
 - Monitoring and exercise-control tools
 - Practice lab servers (`practice-proxmox\`): gets each Proxmox server that runs ForgeRange Practice labs ready
   (pool, private lab bridges, ForgeRange's user and token). Tested on a test machine only.
+- Service checker (.60, proposed, `checker\`): scores every team's services in rounds at four levels (ping, handshake,
+  health, integrity), Nagios-style plugins + JSON check files, API for ForgeRange, inside-check agent per team.
+  Tested with fake servers only, not built on the range yet.
 - Grey core check (`core-check\`): a status board run from the Kali desktop that checks every core grey asset from the outside.
 
 No asset list has been agreed yet.

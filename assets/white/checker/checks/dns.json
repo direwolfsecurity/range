@@ -1,0 +1,16 @@
+{
+  "service": "dns",
+  "title": "Public DNS",
+  "about": "Health: the server answers the SOA for the team's domain (UDP and TCP). Integrity: www.DOMAIN points at the team's website (.80).",
+  "levels": {
+    "health": [
+      {"plugin": "dw_dns", "args": ["--server", "{address}", "--name", "{domain}", "--type", "SOA"]},
+      {"plugin": "dw_dns", "args": ["--server", "{address}", "--name", "{domain}", "--type", "SOA", "--tcp"],
+       "when_port": "tcp/53"}
+    ],
+    "integrity": [
+      {"plugin": "dw_dns", "args": ["--server", "{address}", "--name", "www.{domain}", "--type", "A",
+                                     "--expect", "192.168.{seat}.80"]}
+    ]
+  }
+}
