@@ -1,0 +1,18 @@
+{
+  "service": "website",
+  "title": "Company website",
+  "about": "Health: the home page loads. Integrity: the page holds the team's marker; once the site has 443 (Tier 5), it must also have a valid range certificate for www.DOMAIN.",
+  "vars": {"range_ca": "/etc/checker/range-ca.crt"},
+  "levels": {
+    "health": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--port", "80", "--expect", "200,301,302,307,308"]}
+    ],
+    "integrity": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--port", "80", "--contains", "{marker}"],
+       "unless_port": "tcp/443"},
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--tls", "--ca", "{range_ca}",
+                                      "--hostname", "www.{domain}", "--contains", "{marker}"],
+       "when_port": "tcp/443"}
+    ]
+  }
+}

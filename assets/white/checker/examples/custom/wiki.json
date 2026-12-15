@@ -1,0 +1,17 @@
+{
+  "service": "wiki",
+  "title": "Team wiki (an example of your own check)",
+  "about": "Copy to /etc/checker/checks/wiki.json and check_banner to /etc/checker/plugins/. Any team whose service list has a service with id wiki is then checked this way.",
+  "vars": {"wiki_port": "3000"},
+  "levels": {
+    "handshake": [
+      {"plugin": "dw_tcp", "args": ["--host", "{address}", "--port", "{wiki_port}"]}
+    ],
+    "health": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--port", "{wiki_port}", "--path", "/login"]}
+    ],
+    "integrity": [
+      {"plugin": "check_banner", "args": ["{address}", "22", "OpenSSH"]}
+    ]
+  }
+}

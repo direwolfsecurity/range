@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""dw_ldap - an LDAP server (a domain controller) accepts a bind.
+
+    dw_ldap --host ADDRESS [--port 389] [--user DN-or-user@domain] [--password-env NAME] [--timeout 5]
+
+No --user: an anonymous bind. The password is read from an environment variable (default
+CHECK_PASSWORD) or, if --password is given, from the command line (visible in ps: lab use only).
+The bind request is built by hand in BER, the same encoding Wireshark shows for LDAP.
+Nagios plugin rules: one line, exit 0 OK, 2 CRITICAL, 3 UNKNOWN.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import argparse
+import os
+import socket
+import sys
+
+RESULTS = {0: "success", 32: "no such object", 34: "invalid DN syntax", 48: "inappropriate authentication",
+           49: "invalid credentials", 50: "insufficient access", 53: "unwilling to perform"}
+
+
+def ber(tag, value):
+    """One BER element: tag, length, value."""
+    n = len(value)
+    if n < 128:
+        length = bytes([n])
+    else:
+        raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        length = bytes([0x80 | len(raw)]) + raw
+    return bytes([tag]) + length + value
+
+
+def bind_request(user, password):
+    """LDAPMessage { messageID 1, bindRequest [APPLICATION 0] { version 3, name, simple [0] password } }"""
+    bind = ber(0x02, b"\x03") + ber(0x04, user.encode()) + ber(0x80, password.encode())
+    return ber(0x30, ber(0x02, b"\x01") + ber(0x60, bind))
+
+
+def read_element(data, i):
+    """(tag, value, next index) for the BER element at i."""
+    tag = data[i]
+    n = data[i + 1]
+    i += 2
+    if n & 0x80:
+        count = n & 0x7F
+        n = int.from_bytes(data[i:i + count], "big")
+        i += count
+    return tag, data[i:i + n], i + n
+
+
+def result_code(reply):
+    _t, message, _ = read_element(reply, 0)            # LDAPMessage SEQUENCE
+    _t, _mid, i = read_element(message, 0)              # messageID
+    tag, bind_response, _ = read_element(message, i)    # bindResponse [APPLICATION 1]
+    if tag != 0x61:
+        raise ValueError("not a bind response")
+    tag, code, _ = read_element(bind_response, 0)       # resultCode ENUMERATED
+    return int.from_bytes(code, "big")
+
+
+p = argparse.ArgumentParser()
+p.add_argument("--host", required=True)
+p.add_argument("--port", type=int, default=389)
+p.add_argument("--user", default="")
+p.add_argument("--password-env", default="CHECK_PASSWORD")
+p.add_argument("--password")
+p.add_argument("--timeout", type=float, default=5)
+a = p.parse_args()
+password = a.password if a.password is not None else os.environ.get(a.password_env, "")
+
+try:
+    with socket.create_connection((a.host, a.port), timeout=a.timeout) as s:
+        s.sendall(bind_request(a.user, password))
+        reply = s.recv(4096)
+    code = result_code(reply)
+except (OSError, ValueError, IndexError) as e:
+    print("CRITICAL - ldap on %s:%d: %s" % (a.host, a.port, e or type(e).__name__))
+    sys.exit(2)
+who = a.user or "anonymous"
+if code != 0:
+    print("CRITICAL - %s refused the bind for %s: %s" % (a.host, who, RESULTS.get(code, "code %d" % code)))
+    sys.exit(2)
+print("OK - %s accepted the bind for %s" % (a.host, who))
+sys.exit(0)

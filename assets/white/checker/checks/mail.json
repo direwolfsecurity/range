@@ -1,0 +1,13 @@
+{
+  "service": "mail",
+  "title": "Mail",
+  "about": "Health: the SMTP banner and EHLO. Integrity: the server accepts mail for boss@DOMAIN (nothing is sent). Reading a test message back needs a mailbox login: a later check.",
+  "levels": {
+    "health": [
+      {"plugin": "dw_smtp", "args": ["--host", "{address}"]}
+    ],
+    "integrity": [
+      {"plugin": "dw_smtp", "args": ["--host", "{address}", "--rcpt", "boss@{domain}"]}
+    ]
+  }
+}

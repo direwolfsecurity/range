@@ -1,0 +1,12 @@
+{
+  "service": "directory",
+  "title": "Domain controller",
+  "about": "Checked from inside (the team's agent). Health: an LDAP bind with the check account. Integrity (a seeded user and group exist) is not written yet.",
+  "vars": {"ldap_user": "checker@{domain}"},
+  "levels": {
+    "health": [
+      {"plugin": "dw_ldap", "args": ["--host", "{address}", "--user", "{ldap_user}"],
+       "env": {"CHECK_PASSWORD": "{ldap_password}"}}
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""dw_tcp - level 2: does the TCP handshake (SYN, SYN/ACK, ACK) complete on this port?
+
+    dw_tcp --host ADDRESS --port 80 [--timeout 5]
+
+Nagios plugin rules: one line, exit 0 OK, 2 CRITICAL, 3 UNKNOWN.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import argparse
+import socket
+import sys
+
+p = argparse.ArgumentParser()
+p.add_argument("--host", required=True)
+p.add_argument("--port", type=int, required=True)
+p.add_argument("--timeout", type=float, default=5)
+a = p.parse_args()
+
+try:
+    with socket.create_connection((a.host, a.port), timeout=a.timeout):
+        pass
+except socket.timeout:
+    print("CRITICAL - tcp/%d on %s: no answer (filtered or down)" % (a.port, a.host))
+    sys.exit(2)
+except ConnectionRefusedError:
+    print("CRITICAL - tcp/%d on %s: refused (nothing listening)" % (a.port, a.host))
+    sys.exit(2)
+except OSError as e:
+    print("CRITICAL - tcp/%d on %s: %s" % (a.port, a.host, e))
+    sys.exit(2)
+print("OK - tcp/%d on %s: handshake complete" % (a.port, a.host))
+sys.exit(0)

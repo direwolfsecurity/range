@@ -1,0 +1,10 @@
+{
+  "service": "vpn",
+  "title": "VPN for remote staff",
+  "about": "Health: OpenVPN on UDP 1194 starts a handshake. Integrity (the check account connects) needs an OpenVPN client on the checker: a later check.",
+  "levels": {
+    "health": [
+      {"plugin": "dw_openvpn", "args": ["--host", "{address}", "--port", "1194"]}
+    ]
+  }
+}
