@@ -1,0 +1,28 @@
+# caldera.service - the Dire Wolf red cell automation server (MITRE Caldera).
+# install.sh fills in @APP_DIR@, @VENV@ and @USER@ and writes this to
+# /etc/systemd/system/caldera.service. Do not edit it there; edit the asset and re-run install.sh.
+#
+# License: GPL-3.0, Dire Wolf Security.
+[Unit]
+Description=Dire Wolf red cell (Caldera)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@APP_DIR@
+# -E local uses conf/local.yml (host/port/secrets written by install.sh). The Vue UI is prebuilt in
+# plugins/magma/dist, so no --build. No Go on this box: the sandcat agent is served pre-compiled.
+ExecStart=@VENV@/bin/python server.py -E local
+Restart=on-failure
+RestartSec=5
+
+# Light hardening. Caldera writes reports to /tmp and its own data dir; keep it off everything else.
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=@APP_DIR@
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target
