@@ -84,6 +84,13 @@ check() {
         code="$(curl -sk --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 5 "$scheme://127.0.0.1:$API_PORT/v1/info" || true)"
         if [[ "$code" == "401" ]]; then echo "   ok    $scheme://$CHECKER_IP:$API_PORT/ answers (and wants a token)"; else echo "   FAIL  the API answered '$code', expected 401 without a token"; fails=$((fails + 1)); fi
         [[ "$scheme" == "http" ]] && warn "No certificate yet: the API is plain HTTP (README step 4)."
+        for f in "$TLS_CERT" "$TLS_KEY"; do
+            if [[ -f "$f" ]] && ! runuser -u checker -- test -r "$f"; then
+                echo "   FAIL  the checker user can't read $f, so the API falls back to plain HTTP"
+                echo "         fix: sudo chown root:checker $f && sudo chmod 640 $f && sudo systemctl restart $UNIT_NAME"
+                fails=$((fails + 1))
+            fi
+        done
         say "checker status"
         checker status || fails=$((fails + 1))
     fi
@@ -120,6 +127,13 @@ run install -d -m 750 -o checker -g checker "$STATE_DIR" "$STATE_DIR/rounds"
 run install -d -m 755 "$OPT" "$OPT/checks" "$OPT/plugins" "$OPT/examples/custom"
 run install -d -m 755 "$ETC" "$ETC/checks" "$ETC/plugins"
 run install -d -m 750 -o root -g checker "$ETC/tls"
+# The service runs as checker, so it must be able to read the cert and key.
+for f in "$TLS_CERT" "$TLS_KEY"; do
+    if [[ -f "$f" ]]; then
+        run chown root:checker "$f"
+        run chmod 640 "$f"
+    fi
+done
 
 say "3. Program, our checks and plugins"
 put "$HERE/checker.py" "$OPT/checker.py" 755
