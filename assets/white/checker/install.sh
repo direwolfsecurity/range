@@ -52,6 +52,7 @@ put() {
 }
 
 [[ -f "$HERE/checker.conf" ]] || die "Run this from the checker folder (assets/white/checker)."
+[[ -f "$HERE/../core-check/core-check.py" ]] || die "core-check is missing from this clone. In the range folder run: git sparse-checkout add assets/white/core-check"
 # Settings come from the installed copy if there is one (it may hold your changes), else from here.
 CONF_SRC="$HERE/checker.conf"
 [[ -f "$ETC/checker.conf" ]] && CONF_SRC="$ETC/checker.conf"
@@ -119,6 +120,22 @@ if (( ${#missing[@]} )); then
     run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
 else
     echo "   all installed"
+fi
+
+# The service runs with NoNewPrivileges, which turns off ping's own permission (cap_net_raw).
+# Plain "ping sockets" need no permission once every group may use them. A container keeps
+# this setting in its own network, so it changes nothing on the Proxmox host.
+PING_SYSCTL="/etc/sysctl.d/60-checker-ping.conf"
+if [[ "$(cat /proc/sys/net/ipv4/ping_group_range 2>/dev/null)" == $'0\t2147483647' ]]; then
+    echo "   ping sockets: allowed"
+else
+    if (( GO )); then
+        echo "net.ipv4.ping_group_range = 0 2147483647" > "$PING_SYSCTL"
+        echo "   installed: $PING_SYSCTL"
+    else
+        echo "   would install: $PING_SYSCTL (lets the checker ping)"
+    fi
+    run sysctl -p "$PING_SYSCTL"
 fi
 
 say "2. The checker user and its folders"

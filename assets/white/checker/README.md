@@ -132,7 +132,7 @@ A service is checked only once it has an address (the team has a company network
 On a fresh Ubuntu 24.04 container on WHITECELL (`172.16.12.60`, gateway `172.16.12.254`):
 
 1. Clone the range repo, or only this folder:
-   `git clone --filter=blob:none --sparse https://github.com/direwolfsecurity/range && cd range && git sparse-checkout set assets/white/checker`
+   `git clone --filter=blob:none --sparse https://github.com/direwolfsecurity/range && cd range && git sparse-checkout set assets/white/checker assets/white/core-check` (the range checks use core-check)
 2. `cd assets/white/checker`, then look over `checker.conf`.
 3. `sudo bash install.sh` (test), then `sudo bash install.sh --go`.
 4. HTTPS: get a certificate for `172.16.12.60` from `ca.lab` (the same way as greyctl). Put it in
