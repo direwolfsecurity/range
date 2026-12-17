@@ -5,7 +5,8 @@
 #
 # It downloads the repo's public key, shows its fingerprint (check it against
 # the one your teacher shows, or @REPO_URL@/KEY-FINGERPRINT.txt), adds one
-# apt line, and runs apt update. Then: sudo apt install direwolf-register
+# apt line, and runs apt update. Then follow your guide: it says which
+# package this box gets.
 #
 # Works on Ubuntu, Debian, Kali and Raspberry Pi OS.
 # License: GPL-3.0, Dire Wolf Security.
@@ -43,4 +44,10 @@ echo "deb [signed-by=$KEYRING] $REPO_URL @SUITE@ main" > "$LIST"
 echo "apt line: $LIST"
 apt-get update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
 echo
-echo "Done. Next: sudo apt install direwolf-register   (Kali red cell: direwolf-redcell)"
+# Show sudo only to someone who used it (containers log in as root).
+SUDO=""
+[ -n "${SUDO_USER:-}" ] && SUDO="sudo "
+echo "Done. Next: follow your guide. It says which package this box gets, for example:"
+echo "    web server (Tier 3):  ${SUDO}apt install dw-site-starter   then  ${SUDO}dw-register"
+echo "    other team servers:   ${SUDO}apt install direwolf-register   then  ${SUDO}dw-register"
+echo "    Kali red cell:        ${SUDO}apt install direwolf-redcell"
