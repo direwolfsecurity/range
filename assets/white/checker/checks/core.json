@@ -1,0 +1,16 @@
+{
+  "service": "core",
+  "title": "Range core server",
+  "about": "The range's own grey and white servers. Health: core-check's tests for this asset (the same tests the Kali board ran), through the dw_core plugin. The service's \"asset\" var names the board row. core-check runs several tests per server, so this step may take up to 40 seconds.",
+  "levels": {
+    "health": [
+      {
+        "plugin": "dw_core",
+        "args": [
+          "{asset}"
+        ],
+        "timeout": 40
+      }
+    ]
+  }
+}

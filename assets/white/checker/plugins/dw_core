@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""dw_core - level 3 for the range's own grey and white servers: runs core-check's tests for one asset.
+
+    dw_core ASSET            ASSET is a name on the core-check board: resolver, root-a, root-b, nic.lab,
+                             reverse-dns, ca.lab, check.lab, whois.lab, geoip.lab, maps.lab, mqtt.lab,
+                             mirror.lab, time.lab, oxidized, greyctl, syslog.lab
+    dw_core --list           the asset names
+
+core-check (assets/white/core-check) knows how each grey server should answer: the DNS walk, NTP on
+GPS, the CA's root, the registrar's TLDs... This plugin runs the same tests, so there is one set of
+tests to keep, not two. install.sh copies core-check.py next to the checker (/opt/checker/lib).
+
+Optional tokens, from the step's "env" (checker vars set grey-cell ...): OXIDIZED_TOKEN, GREYCTL_TOKEN.
+
+Nagios plugin rules: one line, exit 0 OK, 1 WARNING (some tests warn), 2 CRITICAL, 3 UNKNOWN.
+
+License: GPL-3.0, Dire Wolf Security.
+"""
+import importlib.util
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLACES = [
+    os.environ.get("CORE_CHECK", ""),
+    "/opt/checker/lib/core_check.py",
+    os.path.join(HERE, "..", "lib", "core_check.py"),
+    os.path.join(HERE, "..", "..", "core-check", "core-check.py"),   # in the range repo
+]
+
+
+def load():
+    for path in PLACES:
+        if path and os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location("core_check", path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules["core_check"] = module        # dataclasses look the module up by name
+            spec.loader.exec_module(module)
+            module.Paint.on = False
+            return module
+    print("UNKNOWN - core-check.py not found (looked in /opt/checker/lib)")
+    sys.exit(3)
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("UNKNOWN - usage: dw_core ASSET   (or --list)")
+        return 3
+    core = load()
+    assets = {a.key: a for a in core.all_assets()}
+    if argv[1] == "--list":
+        print(" ".join(sorted(assets)))
+        return 0
+    asset = assets.get(argv[1])
+    if not asset:
+        print("UNKNOWN - no asset %r in core-check (dw_core --list)" % argv[1])
+        return 3
+    core.check_asset(asset, strict=True)
+    checks = asset.checks
+    failed = [c for c in checks if c.state == "fail"]
+    warned = [c for c in checks if c.state == "warn"]
+    if not checks:
+        print("CRITICAL - %s: %s" % (asset.key, asset.note or asset.status))
+        return 2
+    if failed:
+        first = failed[0]
+        print("CRITICAL - %s: %d of %d tests fail; %s: %s" % (
+            asset.key, len(failed), len(checks), first.label, first.detail))
+        return 2
+    if warned:
+        first = warned[0]
+        print("WARNING - %s: %d of %d tests warn; %s: %s" % (
+            asset.key, len(warned), len(checks), first.label, first.detail))
+        return 1
+    print("OK - %s: %d tests pass" % (asset.key, len(checks)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

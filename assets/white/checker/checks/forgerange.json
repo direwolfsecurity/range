@@ -1,0 +1,11 @@
+{
+  "service": "forgerange",
+  "title": "ForgeRange",
+  "about": "Health: the pages load and the backend answers /api/version. Only that it answers: the certificate is not checked here, because the checker reaches it by address.",
+  "levels": {
+    "health": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--tls", "--insecure", "--path", "/api/version"]},
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--tls", "--insecure", "--path", "/login", "--expect", "200,307,308"]}
+    ]
+  }
+}

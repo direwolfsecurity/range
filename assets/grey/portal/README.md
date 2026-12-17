@@ -64,3 +64,18 @@ for `portal.lab`). Nothing else on that server changes. A container of its own w
 Edit `links.conf` (or `portal.conf`), then `sudo bash install.sh --go`. A web link (`http://` or `https://`)
 becomes a clickable card with an answers check; anything else (like `172.16.11.10`) is shown as plain text.
 When a new range site is built, add a line here.
+
+## Range status strip
+
+At the top of the page, students see whether the range's public services are up: every grey server, ForgeRange
+and the service checker. Nothing about the white cell's tools, the red cell or other teams. It comes from the
+service checker (`assets/white/checker`, `GET /v1/public`, no token needed, up or down only):
+
+- `direwolf-portal-status.timer` fetches it once a minute into `status/status.json` next to the page, as
+  `www-data`. The page reads that file, so it still works when ForgeRange is down.
+- Settings in `portal.conf`: `CHECKER_URL` (empty = no strip), `CHECKER_CA` (the range root; `install.sh`
+  fetches it from ca.lab if missing).
+- The core has to let this server reach the checker on 8443: paste
+  `network/devices/core/CHANGE-checker-public.txt` on the core once.
+- `sudo bash install.sh --check` says whether the checker answers and the file is fresh. If the checker hasn't
+  answered for 3 minutes, the strip says so.

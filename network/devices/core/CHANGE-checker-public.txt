@@ -1,0 +1,21 @@
+! CORE: let portal.lab read the service checker's public status (the students' Range status strip).
+! Dire Wolf Security range  |  GPL-3.0
+!
+! portal.lab (grey, 172.16.11.30) asks the checker (white, 172.16.12.60) for /v1/public every minute.
+! That call shows only up or down for the public range services: no team results, no white or red tools.
+! WHITE-PROTECT blocks it until this line is in.
+!
+! BEFORE PASTING: `show access-lists WHITE-PROTECT` and find the sequence number of the last line,
+! "deny ip any any log". Use a number LOWER than it for the new line (the example uses 135; if the deny
+! is 130 or lower, pick a free number just below it).
+!
+ip access-list extended WHITE-PROTECT
+ 135 permit tcp host 172.16.11.30 host 172.16.12.60 eq 8443
+end
+!
+! Check:  show access-lists WHITE-PROTECT    (the new line sits above the deny)
+! Then:   write memory
+!
+! ==== Undo ====
+! ip access-list extended WHITE-PROTECT
+!  no 135

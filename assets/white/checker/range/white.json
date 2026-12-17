@@ -1,0 +1,67 @@
+{
+  "cell": "white",
+  "name": "white-cell",
+  "about": "Scoring and control. Only ForgeRange and the checker are shown to students; the rest is instructors only.",
+  "services": [
+    {
+      "id": "forgerange",
+      "title": "ForgeRange",
+      "address": "172.16.12.20",
+      "ports": [
+        "tcp/443"
+      ],
+      "public": true
+    },
+    {
+      "id": "checker",
+      "title": "Service checker",
+      "address": "172.16.12.60",
+      "ports": [
+        "tcp/8443"
+      ],
+      "public": true
+    },
+    {
+      "id": "greyctl",
+      "title": "Range control (greyctl)",
+      "address": "172.16.12.40",
+      "ports": [
+        "tcp/8443"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "greyctl"
+      },
+      "public": false,
+      "ping": true
+    },
+    {
+      "id": "oxidized",
+      "title": "Config backups (Oxidized)",
+      "address": "172.16.12.50",
+      "ports": [
+        "tcp/80"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "oxidized"
+      },
+      "public": false,
+      "ping": true
+    },
+    {
+      "id": "syslog",
+      "title": "Log collector (syslog.lab)",
+      "address": "172.16.12.30",
+      "ports": [
+        "tcp/514"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "syslog.lab"
+      },
+      "public": false,
+      "ping": true
+    }
+  ]
+}

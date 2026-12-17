@@ -1,0 +1,11 @@
+{
+  "service": "checker",
+  "title": "Service checker",
+  "about": "The checker checks itself: its API answers /v1/health. If this is down, nothing else on the board is fresh either; ForgeRange shows that from the age of the last result.",
+  "levels": {
+    "health": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--port", "{api_port}", "--tls", "--insecure", "--path", "/v1/health", "--contains", "checker"]}
+    ]
+  },
+  "vars": {"api_port": "8443"}
+}

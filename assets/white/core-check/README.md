@@ -1,5 +1,10 @@
 # Grey core check (status board)
 
+> **Now runs on the service checker** (`assets/white/checker`), every minute, with no Kali needed: its `dw_core`
+> plugin runs these same tests for each server in `range/grey.json` and `range/white.json`, and ForgeRange and
+> portal.lab show the result. This script still works by hand from any range box, and it is still where the
+> tests live: change a test here and the checker picks it up at its next `install.sh --go`.
+
 One command, run from the Kali desktop, that checks every core grey asset from the outside and prints a status board:
 is each server up, and is it set up right? It is safe to screenshot: no passwords, keys or school names, and
 `--hide-ips` takes the addresses off too.

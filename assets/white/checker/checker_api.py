@@ -1,7 +1,7 @@
 """checker_api - the checker's HTTPS API and round clock. Started by: checker serve (systemd).
 
 Each request needs a token:  Authorization: Bearer chk_...   (make one: checker token add NAME SCOPE)
-Scopes: read (look only), control (load services, set vars, start/pause the clock, run a round),
+Scopes: public (the students' status strip only), read (look only), control (load services, set vars, start/pause the clock, run a round),
 admin (same as control for now), agent:TEAM (one team's inside-check agent).
 
   GET  /v1/health              (none)    {"ok": true, "service": "checker", "version": ...}
@@ -20,6 +20,13 @@ admin (same as control for now), agent:TEAM (one team's inside-check agent).
   GET  /v1/rounds/N            read
   GET  /v1/board               read      the latest round as a teams x services grid
   GET  /v1/scores              read      levels reached, summed over all rounds
+  GET  /v1/public              (none)    range services marked public (students' status strip): up or down only
+  GET  /v1/live?since=SEQ&team=T&cell=C   read   live status: entries changed or checked after SEQ
+  GET  /v1/history?team=T&cell=C&hours=N  read   changes of state, newest first
+  POST /v1/check               control   {"team": T, "address"?: A, "service"?: ID, "force"?: false}
+                                         check now, unscored; 429 {"error", "wait"} if pressed within a minute
+  GET  /v1/range               read      the range's own service lists (grey, white, red)
+  POST /v1/range               control   check the range's services now
   GET  /v1/agent/work          agent     this team's inside services and their check files
   POST /v1/agent/results       agent     {"round": N, "results": [...]}
 
@@ -57,6 +64,12 @@ ROUTES = {
     ("GET", "rounds"): ("rounds_list", "read"),
     ("GET", "board"): ("board", "read"),
     ("GET", "scores"): ("scores", "read"),
+    ("GET", "public"): ("public", None),
+    ("GET", "live"): ("live", "read"),
+    ("GET", "history"): ("history", "read"),
+    ("POST", "check"): ("check_now", "control"),
+    ("GET", "range"): ("range_get", "read"),
+    ("POST", "range"): ("range_run", "control"),
     ("GET", "agent/work"): ("agent_work", "agent"),
     ("POST", "agent/results"): ("agent_results", "agent"),
 }
@@ -115,6 +128,30 @@ def handle(conf, action, word, query, body, who):
         return checker.board(conf)
     if action == "scores":
         return checker.scores(conf)
+    if action == "public":
+        return checker.public_status(conf)
+    if action == "live":
+        since = query.get("since", ["0"])[0]
+        return checker.live_since(conf, int(since) if since.isdigit() else 0,
+                                  query.get("team", [None])[0], query.get("cell", [None])[0])
+    if action == "history":
+        hours = query.get("hours", [""])[0]
+        try:
+            hours = float(hours) if hours else None
+        except ValueError:
+            raise checker.CheckerError("hours must be a number")
+        return checker.history(conf, query.get("team", [None])[0], query.get("cell", [None])[0], hours)
+    if action == "check_now":
+        address = body.get("address")
+        service = body.get("service")
+        return checker.check_now(conf, str(body.get("team", "")),
+                                 None if address is None else str(address),
+                                 None if service is None else str(service),
+                                 force=body.get("force") is True)
+    if action == "range_get":
+        return {"cells": checker.range_get(conf)}
+    if action == "range_run":
+        return {"results": checker.run_range(conf)}
     if action == "agent_work":
         return checker.agent_work(conf, who[1][len("agent:"):])
     if action == "agent_results":
@@ -171,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "body must be a JSON object"})
         try:
             data = handle(self.conf, action, word, urllib.parse.parse_qs(url.query), body, who)
+        except checker.TooSoon as e:
+            return self.send_json(429, {"error": str(e), "wait": e.wait})
         except checker.CheckerError as e:
             return self.send_json(400, {"error": str(e)})
         except Exception as e:  # keep the server up; say what broke
@@ -179,6 +218,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
+
+
+def range_loop(conf, stop):
+    """The range's own services (grey, white, red), every RANGE_SECONDS. 0 turns it off.
+    Its own thread, so a slow range check never holds up a scored round."""
+    every = int(conf["RANGE_SECONDS"])
+    if every <= 0:
+        return
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            checker.run_range(conf)
+        except Exception as e:  # a broken range file must not stop the loop
+            print("range check failed: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
+        stop.wait(max(5, every - (time.monotonic() - started)))
 
 
 def clock_loop(conf, stop):
@@ -214,6 +268,7 @@ def serve(conf):
             print("No HTTPS (%s): the API runs on plain HTTP." % e, file=sys.stderr, flush=True)
     stop = threading.Event()
     threading.Thread(target=clock_loop, args=(conf, stop), daemon=True).start()
+    threading.Thread(target=range_loop, args=(conf, stop), daemon=True).start()
     print("checker %s API on %s://%s:%s" % (checker.VERSION, scheme, host, port), flush=True)
     try:
         server.serve_forever()

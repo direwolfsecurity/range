@@ -124,8 +124,8 @@ fi
 say "2. The checker user and its folders"
 if id checker >/dev/null 2>&1; then echo "   user checker exists"; else run useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin checker; fi
 run install -d -m 750 -o checker -g checker "$STATE_DIR" "$STATE_DIR/rounds"
-run install -d -m 755 "$OPT" "$OPT/checks" "$OPT/plugins" "$OPT/examples/custom"
-run install -d -m 755 "$ETC" "$ETC/checks" "$ETC/plugins"
+run install -d -m 755 "$OPT" "$OPT/checks" "$OPT/plugins" "$OPT/examples/custom" "$OPT/range" "$OPT/lib"
+run install -d -m 755 "$ETC" "$ETC/checks" "$ETC/plugins" "$ETC/range"
 run install -d -m 750 -o root -g checker "$ETC/tls"
 # The service runs as checker, so it must be able to read the cert and key.
 for f in "$TLS_CERT" "$TLS_KEY"; do
@@ -139,6 +139,10 @@ say "3. Program, our checks and plugins"
 put "$HERE/checker.py" "$OPT/checker.py" 755
 put "$HERE/checker_api.py" "$OPT/checker_api.py" 644
 for f in "$HERE"/checks/*.json; do put "$f" "$OPT/checks/$(basename "$f")" 644; done
+# The range's own service lists (grey, white, red). Yours in /etc/checker/range win, file by file.
+for f in "$HERE"/range/*.json; do put "$f" "$OPT/range/$(basename "$f")" 644; done
+# core-check's tests, used by the dw_core plugin for the grey and white servers.
+put "$HERE/../core-check/core-check.py" "$OPT/lib/core_check.py" 644
 for f in "$HERE"/plugins/*; do put "$f" "$OPT/plugins/$(basename "$f")" 755; done
 put "$HERE/examples/services.json" "$OPT/examples/services.json" 644
 put "$HERE/examples/custom/wiki.json" "$OPT/examples/custom/wiki.json" 644

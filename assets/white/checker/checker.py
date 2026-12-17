@@ -24,6 +24,10 @@ Where the list of services comes from: ForgeRange's GET /api/paths/{path}/servic
     checker vars show
     checker test SERVICE ADDRESS [--var k=v] [--ports tcp/80,...]   try a check now, record nothing
     checker run                          one scored round now (even when the clock is paused)
+    checker check TEAM [--address A] [--service ID]   check now, unscored (the "Check" buttons)
+    checker range                        check the range's own services now (grey, white, red)
+    checker live [--team T] [--cell C]   what is up and down right now
+    checker history [--team T] [--hours N]   every change of state (up, down, back up)
     checker board [--round N]            teams x services grid of the latest round
     checker scores                       total levels per team and service, over every round
     checker clock start [--minutes N]    rounds every N minutes from now
@@ -32,6 +36,11 @@ Where the list of services comes from: ForgeRange's GET /api/paths/{path}/servic
     checker token list | remove NAME
     checker serve                        the API and the round clock (systemd runs this)
     checker agent --central URL --token T [--ca FILE] [--once]   inside checks for one team
+
+Two kinds of checking feed one live status (live.json, history.jsonl):
+  - scored rounds on the clock, for an event (the round files are the score record), and
+  - unscored checks: the range's own services every RANGE_SECONDS (range/*.json, cells grey, white,
+    red), and "check now" for a team, a server or a service in class time.
 
 Settings: /etc/checker/checker.conf (or CHECKER_CONF=path). Standard library only.
 
@@ -57,9 +66,9 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 LEVELS = ["ping", "handshake", "health", "integrity"]
-SCOPES = ["read", "control", "admin"]          # each includes the ones before it
+SCOPES = ["public", "read", "control", "admin"]    # each includes the ones before it
 STATES = {0: "ok", 1: "warning", 2: "critical", 3: "unknown"}
 
 DEFAULTS = {
@@ -76,6 +85,10 @@ DEFAULTS = {
     "PLUGIN_DIRS": "/etc/checker/plugins /opt/checker/plugins /usr/lib/nagios/plugins",
     "TLS_CERT": "",
     "TLS_KEY": "",
+    "RANGE_DIRS": "/etc/checker/range /opt/checker/range",
+    "RANGE_SECONDS": "60",
+    "CHECK_NOW_SECONDS": "60",
+    "HISTORY_HOURS": "24",
 }
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")          # team names
@@ -243,6 +256,9 @@ def clean_services(data):
             since = s.get("since")
             if since:
                 since = iso(parse_time(since))
+            check_id = str(s.get("check") or sid)
+            if not ID_RE.match(check_id):
+                raise CheckerError("team %s, %s: bad check id %r" % (name, sid, check_id))
             services.append({
                 "id": sid,
                 "title": str(s.get("title") or sid)[:80],
@@ -252,6 +268,8 @@ def clean_services(data):
                 "ping": bool(s.get("ping", True)),
                 "since": since,
                 "step_id": str(s.get("step_id") or "")[:40],
+                "check": check_id,
+                "public": bool(s.get("public", False)),
                 "vars": clean_vars("team %s, %s" % (name, sid), s.get("vars")),
             })
         teams.append({
@@ -273,6 +291,10 @@ def services_load(conf, data):
             "version": str(data.get("version") or "")[:40],
             "teams": teams,
         })
+    try:
+        live_forget(conf, listed_keys(conf))
+    except CheckerError:
+        pass            # a broken range file is reported by status; the team list still loads
     return {"teams": len(teams), "services": sum(len(t["services"]) for t in teams)}
 
 
@@ -358,6 +380,8 @@ def read_check(path):
             if not isinstance(env, dict) or not all(re.match(r"^[A-Z][A-Z0-9_]{0,40}$", k) and isinstance(v, str)
                                                     for k, v in env.items()):
                 raise CheckerError("%s: level %s: \"env\" must map NAMES to strings" % (where, level))
+            if "timeout" in step and not (isinstance(step["timeout"], (int, float)) and 1 <= step["timeout"] <= 120):
+                raise CheckerError("%s: level %s: \"timeout\" must be 1 to 120 seconds" % (where, level))
             for key in ("when_port", "unless_port"):
                 if key in step and not PORT_RE.match(str(step[key])):
                     raise CheckerError("%s: level %s: %s must look like tcp/443" % (where, level, key))
@@ -453,7 +477,7 @@ def run_plugin(conf, step, values):
     if not path:
         return {"plugin": name, "state": "unknown", "code": 3, "ms": 0,
                 "output": "plugin %s not found in %s" % (name, conf["PLUGIN_DIRS"])}
-    timeout = float(conf["CHECK_TIMEOUT"])
+    timeout = float(step.get("timeout") or conf["CHECK_TIMEOUT"])   # a step may ask for longer
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
     env.update(extra_env)   # secrets go to a plugin this way, not on its command line
     try:
@@ -559,12 +583,17 @@ def due_services(conf, at, source):
     return out
 
 
+def check_id(service):
+    """Which check file a service uses: its "check" (several range DNS servers share one), else its id."""
+    return service.get("check") or service["id"]
+
+
 def check_many(conf, pairs):
     checks = load_checks(conf)
     allv = vars_get(conf)
     workers = max(1, int(conf["PARALLEL"]))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(check_service, conf, team, service, checks.get(service["id"]),
+        futures = [pool.submit(check_service, conf, team, service, checks.get(check_id(service)),
                                allv.get(team["name"], {}))
                    for team, service in pairs]
         return [f.result() for f in futures]
@@ -622,6 +651,7 @@ def run_round(conf, reason="clock"):
             clock["next_at"] = iso(started + datetime.timedelta(minutes=minutes))
         write_json(state_path(conf, "clock.json"), clock)
         prune_rounds(conf, number)
+    live_record(conf, data["results"], "round %s" % number)
     return data
 
 
@@ -700,6 +730,291 @@ def due(conf):
     return now_utc() >= parse_time(clock["next_at"])
 
 
+# ---------------------------------------------------------------- the range's own services (grey, white, red)
+#
+# The range cells get service lists of their own, in files kept in the range repo (range/*.json), in the
+# same shape as one ForgeRange team:  {"name": "grey-cell", "cell": "grey", "services": [...]}.
+# They are checked every RANGE_SECONDS, with or without an event, and never count toward scores.
+
+CELLS = ("grey", "white", "red")
+
+
+def range_get(conf):
+    """Every range cell's list, as team-shaped dicts with a "cell". A file in /etc/checker/range wins
+    over one with the same name in /opt/checker/range."""
+    files = {}
+    for folder in conf["RANGE_DIRS"].split():
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".json") and name not in files:
+                files[name] = os.path.join(folder, name)
+    cells = []
+    for name in sorted(files):
+        try:
+            with open(files[name]) as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            raise CheckerError("%s: %s" % (files[name], e))
+        cell = str(data.get("cell", ""))
+        if cell not in CELLS:
+            raise CheckerError("%s: \"cell\" must be grey, white or red" % files[name])
+        team = clean_services({"teams": [{"name": data.get("name") or cell + "-cell",
+                                          "vars": data.get("vars"), "services": data.get("services")}]})[0]
+        team["cell"] = cell
+        cells.append(team)
+    return cells
+
+
+def run_range(conf):
+    """Check every range service once and record the live status. Returns the results."""
+    pairs = [(cell, s) for cell in range_get(conf) for s in cell["services"] if s["address"]]
+    results = check_many(conf, pairs)
+    cell_of = {c["name"]: c["cell"] for c, _ in pairs}
+    for r in results:
+        r["cell"] = cell_of.get(r["team"])
+    live_record(conf, results, "range")
+    return results
+
+
+# ---------------------------------------------------------------- live status and history
+#
+# The one place that says what is up right now, for teams and the range. Every check feeds it: scored
+# rounds, the range loop, "check now" buttons and team agents. live.json keeps the newest state of each
+# team x service; history.jsonl keeps every change (up -> down and back) for HISTORY_HOURS.
+# Scores never come from here: they come from the round files only.
+
+def result_state(r):
+    """up (every level passed), degraded (some), down (none), waiting (agent hasn't reported),
+    unknown (nothing to check)."""
+    if r.get("waiting"):
+        return "waiting"
+    if not r.get("max_level"):
+        return "unknown"
+    if r["level"] >= r["max_level"]:
+        return "up"
+    if r["level"] == 0:
+        return "down"
+    return "degraded"
+
+
+def first_problem(r):
+    for entry in r.get("levels") or []:
+        if entry.get("state") in ("fail", "missing"):
+            return "%s: %s" % (entry["name"], entry["detail"])
+    return r.get("waiting") or ""
+
+
+def live_get(conf):
+    return read_json(state_path(conf, "live.json"), {"seq": 0, "entries": {}})
+
+
+def live_record(conf, results, how):
+    """Put results into the live status; write a history line for every change of state."""
+    if not results:
+        return
+    at = iso(now_utc())
+    changes = []
+    with Locked(conf):
+        live = live_get(conf)
+        for r in results:
+            key = r["team"] + "\t" + r["service"]
+            old = live["entries"].get(key) or {}
+            state = result_state(r)
+            live["seq"] += 1
+            changed = state != old.get("state")
+            entry = {
+                "team": r["team"],
+                "service": r["service"],
+                "title": r.get("title") or r["service"],
+                "address": r.get("address"),
+                "source": r.get("source"),
+                "cell": r.get("cell") or old.get("cell"),
+                "state": state,
+                "level": r.get("level", 0),
+                "max_level": r.get("max_level", 0),
+                "problem": first_problem(r),
+                "checked_at": at,
+                "checked_by": how,
+                "changed_at": at if changed else old.get("changed_at", at),
+                "last_up_at": at if state == "up" else old.get("last_up_at"),
+                "levels": r.get("levels") or [],
+                "seq": live["seq"],
+            }
+            # "was up, now down": it worked once and doesn't now. The board shows these first.
+            entry["regressed"] = state in ("down", "degraded") and bool(entry["last_up_at"])
+            live["entries"][key] = entry
+            if changed:
+                changes.append({"at": at, "team": r["team"], "service": r["service"],
+                                "cell": entry["cell"], "from": old.get("state"), "to": state,
+                                "level": entry["level"], "max_level": entry["max_level"],
+                                "problem": entry["problem"], "by": how})
+        write_json(state_path(conf, "live.json"), live)
+        if changes:
+            history_add(conf, changes)
+
+
+def live_since(conf, since=0, team=None, cell=None):
+    """Entries changed or checked after seq SINCE (0 = all). ForgeRange asks again with the seq it got."""
+    live = live_get(conf)
+    rows = []
+    for e in live["entries"].values():
+        if e["seq"] <= since:
+            continue
+        if team and e["team"] != team:
+            continue
+        if cell and e.get("cell") != cell:
+            continue
+        rows.append(e)
+    rows.sort(key=lambda e: (e["team"], e["service"]))
+    return {"seq": live["seq"], "now": iso(now_utc()), "entries": rows}
+
+
+def live_forget(conf, keep):
+    """Drop live entries for team x service pairs no longer listed (a service removed, a team renamed)."""
+    with Locked(conf):
+        live = live_get(conf)
+        gone = [k for k in live["entries"] if k not in keep]
+        for k in gone:
+            del live["entries"][k]
+        if gone:
+            write_json(state_path(conf, "live.json"), live)
+
+
+def listed_keys(conf):
+    keys = set()
+    for team in services_get(conf)["teams"] + range_get(conf):
+        for s in team["services"]:
+            keys.add(team["name"] + "\t" + s["id"])
+    return keys
+
+
+def history_path(conf):
+    return state_path(conf, "history.jsonl")
+
+
+def history_add(conf, changes):
+    """Append changes (the caller holds the lock). Lines older than HISTORY_HOURS are dropped
+    once the file passes 1 MB; a scored event's full record is in its round files."""
+    path = history_path(conf)
+    with open(path, "a") as f:
+        for c in changes:
+            f.write(json.dumps(c, sort_keys=True) + "\n")
+    os.chmod(path, 0o640)
+    if os.path.getsize(path) > 1024 * 1024:
+        history_prune(conf)
+
+
+def history_prune(conf):
+    cutoff = now_utc() - datetime.timedelta(hours=float(conf["HISTORY_HOURS"]))
+    path = history_path(conf)
+    kept = [c for c in history_read(conf) if parse_time(c["at"]) >= cutoff]
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        for c in kept:
+            f.write(json.dumps(c, sort_keys=True) + "\n")
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+
+
+def history_read(conf):
+    out = []
+    try:
+        with open(history_path(conf)) as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return out
+
+
+def history(conf, team=None, cell=None, hours=None):
+    """Changes in the last HOURS (default HISTORY_HOURS), newest first."""
+    hours = float(hours or conf["HISTORY_HOURS"])
+    cutoff = now_utc() - datetime.timedelta(hours=hours)
+    rows = [c for c in history_read(conf)
+            if parse_time(c["at"]) >= cutoff
+            and (not team or c["team"] == team)
+            and (not cell or c.get("cell") == cell)]
+    rows.reverse()
+    return {"hours": hours, "changes": rows}
+
+
+def public_status(conf):
+    """What students may see: range services marked "public" (the grey "internet", ForgeRange, the
+    checker), with no detail beyond up or down. Never white or red tools, never team results."""
+    public = set()
+    for cell in range_get(conf):
+        for s in cell["services"]:
+            if s["public"]:
+                public.add(cell["name"] + "\t" + s["id"])
+    live = live_get(conf)
+    rows = []
+    for key in sorted(public):
+        e = live["entries"].get(key)
+        rows.append({"service": key.split("\t", 1)[1],
+                     "title": e["title"] if e else key.split("\t", 1)[1],
+                     "state": e["state"] if e else "unknown",
+                     "changed_at": e["changed_at"] if e else None,
+                     "checked_at": e["checked_at"] if e else None})
+    return {"now": iso(now_utc()), "services": rows}
+
+
+# ---------------------------------------------------------------- "check now" (class time, no schedule)
+
+class TooSoon(CheckerError):
+    def __init__(self, wait):
+        CheckerError.__init__(self, "checked less than a minute ago: try again in %d s" % wait)
+        self.wait = wait
+
+
+def check_now(conf, team_name, address=None, service_id=None, force=False):
+    """Check one team's (or range cell's) services now: all of them, one server (address) or one
+    service. Unscored. A team may press each button once per CHECK_NOW_SECONDS (force skips that).
+    Inside services are left to the team's agent; "since" is ignored (teams check before sign-off)."""
+    team = next((t for t in services_get(conf)["teams"] + range_get(conf) if t["name"] == team_name), None)
+    if not team:
+        raise CheckerError("no team or range cell called %r" % team_name)
+    if address is not None and not HOST_RE.match(str(address)):
+        raise CheckerError("bad address %r" % address)
+    if service_id is not None and not ID_RE.match(str(service_id)):
+        raise CheckerError("bad service id %r" % service_id)
+    pairs, inside = [], 0
+    for s in team["services"]:
+        if not s["address"]:
+            continue
+        if address is not None and s["address"] != address:
+            continue
+        if service_id is not None and s["id"] != service_id:
+            continue
+        if s["source"] == "inside":
+            inside += 1
+            continue
+        pairs.append((team, s))
+    if not pairs and not inside:
+        raise CheckerError("nothing to check for %s there" % team_name)
+    key = "%s\t%s\t%s" % (team_name, address or "*", service_id or "*")
+    limit = int(conf["CHECK_NOW_SECONDS"])
+    with Locked(conf):
+        presses = read_json(state_path(conf, "presses.json"), {})
+        last = parse_time(presses.get(key))
+        now = now_utc()
+        if last and not force and (now - last).total_seconds() < limit:
+            raise TooSoon(int(limit - (now - last).total_seconds()) + 1)
+        presses[key] = iso(now)
+        cutoff = now - datetime.timedelta(hours=1)
+        presses = {k: v for k, v in presses.items() if parse_time(v) >= cutoff}
+        write_json(state_path(conf, "presses.json"), presses)
+    results = check_many(conf, pairs)
+    for r in results:
+        r["cell"] = team.get("cell")
+    live_record(conf, results, "check now")
+    return {"team": team_name, "checked": len(results), "inside_left_to_agent": inside, "results": results}
+
+
 # ---------------------------------------------------------------- agents (distributed checks)
 
 def agent_work(conf, team_name):
@@ -712,8 +1027,8 @@ def agent_work(conf, team_name):
     checks = load_checks(conf)
     send = {}
     for s in services:
-        if s["id"] in checks:
-            c = dict(checks[s["id"]])
+        if check_id(s) in checks:
+            c = dict(checks[check_id(s)])
             c.pop("file", None)
             send[s["id"]] = c
     return {"round": clock["round"], "team": team_name, "seat": team.get("seat"),
@@ -751,6 +1066,8 @@ def agent_accept(conf, team_name, body):
                     taken += 1
         data["teams"] = tally(data["results"])
         write_json(round_file(conf, number), data)
+        mine = [r for r in data["results"] if r["team"] == team_name and r.get("reported_by") == "agent"]
+    live_record(conf, mine, "agent, round %s" % number)
     return {"round": number, "taken": taken}
 
 
@@ -884,11 +1201,16 @@ def status(conf):
         problems.append(str(e))
     used = set()
     missing_check = set()
-    for team in svc["teams"]:
+    try:
+        cells = range_get(conf)
+    except CheckerError as e:
+        cells = []
+        problems.append(str(e))
+    for team in svc["teams"] + cells:
         for s in team["services"]:
-            used.add(s["id"])
-            if s["id"] not in checks:
-                missing_check.add(s["id"])
+            used.add(check_id(s))
+            if check_id(s) not in checks:
+                missing_check.add(check_id(s))
     missing_plugins = set()
     for check in checks.values():
         for steps in check["levels"].values():
@@ -908,6 +1230,8 @@ def status(conf):
         "services_loaded_at": svc.get("loaded_at"),
         "teams": len(svc["teams"]),
         "services": sum(len(t["services"]) for t in svc["teams"]),
+        "range_cells": [c["name"] for c in cells],
+        "range_services": sum(len(c["services"]) for c in cells),
         "checks": sorted(checks),
         "services_without_check_file": sorted(missing_check),
         "missing_plugins": sorted(missing_plugins),
@@ -928,6 +1252,8 @@ def module_status(conf):
          "detail": ", ".join(s["missing_plugins"]) or "all found"},
         {"name": "rounds", "state": "late" if s["rounds_late"] else "ok",
          "detail": "last round " + str(s["clock"].get("last_round_at"))},
+        {"name": "range", "state": "ok" if s["range_services"] else "empty",
+         "detail": "%s range services in %s" % (s["range_services"], ", ".join(s["range_cells"]) or "no cells")},
     ]
     healthy = not s["missing_plugins"] and not s["rounds_late"] and not s["problems"]
     return {"healthy": healthy, "items": items}
@@ -960,6 +1286,16 @@ def print_board(b):
             cell = b["cells"].get(team, {}).get(s)
             row += "%-*s" % (width, "%d/%d" % (cell["level"], cell["max_level"]) if cell else ".")
         print(row)
+
+
+def print_live(entries):
+    if not entries:
+        print("Nothing checked yet.")
+        return
+    for e in sorted(entries, key=lambda e: (not e["regressed"], e["team"], e["service"])):
+        print("%-14s %-14s %-16s %-9s %d/%d  since %s%s" % (
+            e["team"][:14], e["service"][:14], e["address"] or "-", e["state"].upper() if e["regressed"] else e["state"],
+            e["level"], e["max_level"], e["changed_at"], "   " + e["problem"][:50] if e["problem"] else ""))
 
 
 def parse_var_args(items):
@@ -1020,6 +1356,17 @@ def main(argv=None):
     tp.add_argument("--no-ping", action="store_true")
     tp.add_argument("--check-file", help="try a check file that isn't installed yet")
     sub.add_parser("run")
+    np_ = sub.add_parser("check")
+    np_.add_argument("team")
+    np_.add_argument("--address")
+    np_.add_argument("--service")
+    sub.add_parser("range")
+    lp = sub.add_parser("live")
+    lp.add_argument("--team")
+    lp.add_argument("--cell", choices=CELLS)
+    hp = sub.add_parser("history")
+    hp.add_argument("--team")
+    hp.add_argument("--hours", type=float)
     bp = sub.add_parser("board")
     bp.add_argument("--round", default="latest")
     sub.add_parser("scores")
@@ -1080,6 +1427,21 @@ def main(argv=None):
             for r in data["results"]:
                 print_result(r, verbose=False)
             print("Round %s recorded." % data["round"])
+        elif a.cmd == "check":
+            done = check_now(conf, a.team, a.address, a.service, force=True)
+            for r in done["results"]:
+                print_result(r)
+            if done["inside_left_to_agent"]:
+                print("%d inside service(s) left to the team's agent." % done["inside_left_to_agent"])
+        elif a.cmd == "range":
+            for r in run_range(conf):
+                print_result(r, verbose=False)
+        elif a.cmd == "live":
+            print_live(live_since(conf, 0, a.team, a.cell)["entries"])
+        elif a.cmd == "history":
+            for c in history(conf, a.team, None, a.hours)["changes"]:
+                print("%s  %-14s %-14s %-9s -> %-9s %s" % (c["at"], c["team"][:14], c["service"][:14],
+                                                         c["from"] or "(new)", c["to"], c["problem"][:60]))
         elif a.cmd == "board":
             print_board(board(conf, a.round))
         elif a.cmd == "scores":

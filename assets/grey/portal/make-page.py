@@ -81,6 +81,14 @@ a.card:hover, a.card:focus { border-color: var(--accent); outline: none; }
 .state { margin-top: auto; padding-top: 6px; font-size: 12px; color: var(--dim); }
 .state.down { color: var(--warn); }
 footer { padding: 0 28px 28px; color: var(--dim); font-size: 13px; }
+#status { margin: 14px 28px 0; padding: 10px 14px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; }
+#status .head { color: var(--dim); font-size: 13px; margin-bottom: 6px; }
+#status .row { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+#status .svc { font-size: 14px; white-space: nowrap; }
+#status .svc::before { content: "\\25CF  "; color: var(--accent); }
+#status .svc.down::before, #status .svc.degraded::before { color: var(--warn); }
+#status .svc.unknown::before { color: var(--dim); }
+#status .svc.down, #status .svc.degraded { color: var(--warn); }
 """
 
 # The browser checks each link: a reply of any kind = it answers. "no-cors"
@@ -95,6 +103,34 @@ for (const el of document.querySelectorAll("[data-check]")) {
     .then(() => { state.textContent = "answers"; })
     .catch(() => { state.textContent = "no answer from here"; state.classList.add("down"); })
     .finally(() => clearTimeout(timer));
+}
+// Range status: status/status.json, fetched from the service checker every minute by
+// direwolf-portal-status.timer. Older than 3 minutes = the checker isn't answering.
+const box = document.getElementById("status");
+if (box) {
+  const WORDS = { up: "up", degraded: "partly down", down: "down", unknown: "not checked yet", waiting: "waiting" };
+  const show = () => fetch("status/status.json", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((s) => {
+      const head = box.querySelector(".head");
+      const row = box.querySelector(".row");
+      row.textContent = "";
+      const age = (Date.now() - Date.parse(s.now)) / 1000;
+      const bad = s.services.filter((x) => x.state === "down" || x.state === "degraded");
+      head.textContent = age > 180
+        ? "Range status: not fresh (the service checker hasn't answered for " + Math.round(age / 60) + " minutes)."
+        : bad.length ? "Range status: " + bad.length + " service(s) down. Your teacher can see it too."
+        : "Range status: everything is up.";
+      for (const x of s.services) {
+        const el = document.createElement("span");
+        el.className = "svc " + x.state;
+        el.textContent = x.title + ": " + (WORDS[x.state] || x.state);
+        row.append(el);
+      }
+    })
+    .catch(() => { box.querySelector(".head").textContent = "Range status: not available yet."; });
+  show();
+  setInterval(show, 60000);
 }
 fetch("http://geoip.lab/whoami", { cache: "no-store" })
   .then((r) => r.json())
@@ -111,7 +147,10 @@ fetch("http://geoip.lab/whoami", { cache: "no-store" })
 """
 
 
-def page(title: str, entries: list[dict], forgerange: str) -> str:
+STATUS_BOX = '<div id="status"><div class="head">Range status: asking the service checker...</div><div class="row"></div></div>'
+
+
+def page(title: str, entries: list[dict], forgerange: str, status: bool = False) -> str:
     if forgerange:
         entries = [{"group": "Start here", "name": "ForgeRange", "address": forgerange,
                     "text": "Your labs, paths, practice and team."}] + entries
@@ -134,6 +173,7 @@ def page(title: str, entries: list[dict], forgerange: str) -> str:
 <h1>{t}</h1>
 <p>Every site you need on the range, in one place. Nothing here needs the internet.</p>
 </header>
+{STATUS_BOX if status else ""}
 <div id="me">Your address: asking geoip.lab...</div>
 <main>
 {body}
@@ -151,6 +191,7 @@ def main() -> None:
     parser.add_argument("out")
     parser.add_argument("--title", default="Range portal")
     parser.add_argument("--forgerange", default="")
+    parser.add_argument("--status", action="store_true", help="add the Range status strip")
     args = parser.parse_args()
     if args.forgerange and not args.forgerange.startswith(LINK_PREFIXES):
         sys.exit("FORGERANGE_URL must start with http:// or https://")
@@ -158,7 +199,7 @@ def main() -> None:
     if not entries:
         sys.exit("links.conf has no entries.")
     with open(args.out, "w", encoding="utf-8") as f:
-        f.write(page(args.title, entries, args.forgerange))
+        f.write(page(args.title, entries, args.forgerange, args.status))
 
 
 if __name__ == "__main__":
