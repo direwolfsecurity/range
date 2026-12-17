@@ -179,7 +179,7 @@ On a box (Ubuntu, Debian, Kali, Pi OS):
 ```bash
 curl -fsSO http://mirror.lab/direwolf/setup.sh && sudo sh setup.sh
 sudo apt install direwolf-register      # Kali red cell: direwolf-redcell
-sudo dw-register CODE                   # the one-time code from the team's page in ForgeRange
+sudo dw-register                        # no code: ForgeRange finds the team from the box's network
 ```
 
 ## Check it

@@ -1,11 +1,18 @@
 #!/usr/bin/python3
 # dw-register - add this server to the Dire Wolf range inventory (ForgeRange).
 #
-#   sudo dw-register CODE                     register with a one-time code from your teacher
-#   sudo dw-register CODE --role "Website"    say what this server is for
-#   sudo dw-register CODE --service dns:53/udp --service website:80
-#   sudo dw-register --dry-run                show what would be sent, send nothing
-#   dw-register --show                        what this box got last time (team, marker)
+#   dw-register                          register; ForgeRange finds your team from your network
+#   dw-register --role "Website"         say what this server is for
+#   dw-register --service dns:53/udp --service website:80
+#   dw-register CODE                     with a one-time code, only if your teacher gives you one
+#   dw-register --dry-run                show what would be sent, send nothing
+#   dw-register --show                   what this box got last time (team, marker)
+#
+# Run it as root (containers log in as root; elsewhere use sudo).
+#
+# No code needed: your server reaches ForgeRange through your team's
+# firewall, so it comes from your team's company network (192.168.105.x),
+# and ForgeRange knows which team has that network.
 #
 # What it sends: the host name, the machine-id, the OS, the addresses, and the
 # services this box listens on (found with "ss", plus any --service you add).
@@ -240,8 +247,10 @@ def show() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Add this server to the range inventory with a one-time code from your teacher.")
-    parser.add_argument("code", nargs="?", help="the one-time code, like KQ7M-4TXA-PH9C")
+        description="Add this server to the range inventory and your team. "
+                    "ForgeRange finds your team from your network, so no code is needed.")
+    parser.add_argument("code", nargs="?",
+                        help="a one-time code like KQ7M-4TXA-PH9C, only if your teacher gives you one")
     parser.add_argument("--role", help='what this server is for, like "Company website"')
     parser.add_argument("--service", action="append", type=parse_service, metavar="NAME:PORT[/udp]",
                         help="a service the scan does not know (repeat for more)")
@@ -261,10 +270,8 @@ def main() -> None:
         print(json.dumps(box, indent=2))
         return
 
-    if not args.code:
-        parser.error("give the code from your teacher: sudo dw-register CODE")
     if os.geteuid() != 0:
-        sys.exit("Run it with sudo: it saves the team's marker in /etc/direwolf.")
+        sys.exit("Run it as root (sudo dw-register): it saves the team's marker in /etc/direwolf.")
 
     server = args.server or read_conf(CONF).get("SERVER") or "http://register.lab"
     answer = send(server, box)
@@ -275,7 +282,7 @@ def main() -> None:
         print(f"Team: {answer['team']}   Marker: {answer.get('marker')}")
     else:
         print(f"Zone: {answer.get('zone')}")
-    print(f"Services sent: {answer.get('services', 0)}. Run it again (with a new code) after you add one.")
+    print(f"Services sent: {answer.get('services', 0)}. Run dw-register again after you add one.")
 
 
 if __name__ == "__main__":

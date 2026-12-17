@@ -44,6 +44,7 @@ To build the whole core on a Proxmox host in one go (containers, installs, names
 | 14 | Offline reference | `reference\` | Kiwix, so students have documentation in CLOSED mode. | Not started |
 | 15 | MQTT broker | `mqtt\` | Mosquitto for Cyber City tiles, at `mqtt.lab`. Open mode for attack labs, secure mode (logins, per-tile rights, optional TLS) for defend labs. | Script written and tested on a test machine, not built on the range yet |
 | 16 | Range control (white cell) | `..\white\control\` | `greyctl` and its API: exercise teams and domains, snapshots, reset to zero. The way ForgeRange changes the grey cell. Lives on WHITECELL because grey is in scope during exercises. | Script written and tested on a test machine, not built on the range yet |
+| 17 | Player portal | `portal\` | `portal.lab`: one page that links to every site a player needs (ca.lab, mirror.lab, nic.lab, whois.lab, geoip.lab, maps.lab ...), each with an "answers" check from the player's browser. Plain nginx page, usually on the check.lab server. Edit `links.conf`. | Script written and tested on a test machine, not built on the range yet |
 
 Two jobs are part of other builds, not assets of their own:
 
