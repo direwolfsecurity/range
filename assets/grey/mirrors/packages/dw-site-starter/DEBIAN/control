@@ -1,5 +1,5 @@
 Package: dw-site-starter
-Version: 0.1.0
+Version: 0.1.1
 Architecture: all
 Maintainer: Dire Wolf Security <range@direwolfsecurity.com>
 Depends: apache2, python3 (>= 3.9), direwolf-register

@@ -55,7 +55,7 @@ def team_values() -> tuple[str, str]:
     marker = read_one_line(MARKER_FILE)
     if not marker:
         print("dw-site-starter: this server has no team marker yet.", file=sys.stderr)
-        print("Run dw-register first:   sudo dw-register CODE", file=sys.stderr)
+        print("Run dw-register first (as root):   dw-register", file=sys.stderr)
         print("Then run this again:     sudo dw-site-starter install", file=sys.stderr)
         sys.exit(1)
     team = read_one_line(TEAM_FILE) or "Our Company"
