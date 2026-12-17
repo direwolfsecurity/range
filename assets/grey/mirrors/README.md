@@ -171,8 +171,10 @@ sudo bash repo.sh --check  # later: is it all there?
 `--go` ends with the key's fingerprint. Write it on the board: students compare it with what
 `setup.sh` prints.
 
-`register.lab` must point at ForgeRange: `sudo bash repo.sh --registrar` prints the two commands for
-the root primary.
+`register.lab` must point at ForgeRange's WHITECELL address, `172.16.12.20`. Team and game boxes
+can reach it, because the core's WHITE-PROTECT list allows tcp 80 and 443 to it. They can't reach its
+10.10.35.x card. `sudo bash repo.sh --registrar` prints the commands for the root primary. Save
+greyctl's `zero` snapshot again afterwards, or a reset brings back the old record.
 
 On a box (Ubuntu, Debian, Kali, Pi OS):
 

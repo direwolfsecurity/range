@@ -65,8 +65,10 @@ export GNUPGHOME
 # ---- --registrar: register.lab points at ForgeRange ----
 if (( REGISTRAR )); then
     echo "# Run these on the ROOT PRIMARY (root-a), where the registrar is installed."
-    echo "# register.lab = ForgeRange, the address players reach (dw-register uses http://register.lab/api/enroll)."
+    echo "# register.lab = ForgeRange's WHITECELL address, which every range box can reach"
+    echo "# (dw-register uses http://register.lab/api/enroll). To move an old record, run the del line first."
     echo
+    echo "sudo -u www-data php /opt/registrar/cli.php del register.lab"
     echo "sudo -u www-data php /opt/registrar/cli.php add-a register.lab $FORGERANGE_IP"
     echo "sudo registrar-apply"
     exit 0

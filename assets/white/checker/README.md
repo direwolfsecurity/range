@@ -134,7 +134,14 @@ On a fresh Ubuntu 24.04 container on WHITECELL (`172.16.12.60`, gateway `172.16.
 2. `cd assets/white/checker`, then look over `checker.conf`.
 3. `sudo bash install.sh` (test), then `sudo bash install.sh --go`.
 4. HTTPS: get a certificate for `172.16.12.60` from `ca.lab` (the same way as greyctl). Put it in
-   `/etc/checker/tls/server.crt` and `server.key` (group `checker`, mode 640), then `sudo systemctl restart checker`.
+   `/etc/checker/tls/server.crt` and `server.key`. The checker user must be able to read them:
+   ```
+   sudo chown root:checker /etc/checker/tls/server.*
+   sudo chmod 640 /etc/checker/tls/server.*
+   sudo systemctl restart checker
+   ```
+   Running `install.sh --go` again does the chown and chmod for you. If the log says
+   `No HTTPS ([Errno 13] Permission denied)`, this is the step that was missed.
 5. Tokens, each shown once:
    - `sudo checker token add forgerange control`: for ForgeRange
    - `sudo checker token add board read`: for a status board or the projector
