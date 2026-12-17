@@ -1,5 +1,5 @@
 Package: direwolf-register
-Version: 0.2.0
+Version: 0.2.1
 Architecture: all
 Maintainer: Dire Wolf Security <range@direwolfsecurity.com>
 Depends: python3 (>= 3.9), iproute2

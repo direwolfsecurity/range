@@ -283,6 +283,22 @@ def main() -> None:
     else:
         print(f"Zone: {answer.get('zone')}")
     print(f"Services sent: {answer.get('services', 0)}. Run dw-register again after you add one.")
+    finish_site(answer)
+
+
+# A web box that installed dw-site-starter before it had a marker gets its
+# site finished now, so students don't have to run a second command.
+SITE_STARTER = "/usr/sbin/dw-site-starter"
+
+
+def finish_site(answer: dict) -> None:
+    if not answer.get("marker") or not os.path.exists(SITE_STARTER):
+        return
+    print("Finishing the starter site (dw-site-starter install)...")
+    try:
+        subprocess.run([SITE_STARTER, "install"], timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as err:
+        print(f"Could not run it ({err}). Run it yourself: dw-site-starter install")
 
 
 if __name__ == "__main__":

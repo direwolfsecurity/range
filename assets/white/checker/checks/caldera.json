@@ -1,0 +1,10 @@
+{
+  "service": "caldera",
+  "title": "Caldera (red cell)",
+  "about": "Health: Caldera's web page answers on 8888. Red cell only: never shown to students.",
+  "levels": {
+    "health": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--port", "8888", "--path", "/", "--expect", "200,301,302"]}
+    ]
+  }
+}

@@ -131,6 +131,20 @@ if (( CHECK )); then
         echo "   FAIL  http://$SERVER_NAME/ answered $code, or not with the portal page"; fails=$((fails + 1))
     fi
 
+    if [[ -n "${CHECKER_URL:-}" ]]; then
+        say "Range status strip"
+        if curl -fsS --noproxy '*' --max-time 10 --cacert "$CHECKER_CA" "$CHECKER_URL/v1/public" -o /dev/null; then
+            echo "   ok    the checker answers $CHECKER_URL/v1/public"
+        else
+            echo "   FAIL  no answer from $CHECKER_URL/v1/public (core line: network/devices/core/CHANGE-checker-public.txt)"; fails=$((fails + 1))
+        fi
+        if [[ -n "$(find "$WEB_DIR/status/status.json" -mmin -3 2>/dev/null)" ]]; then
+            echo "   ok    status.json is fresh"
+        else
+            echo "   FAIL  status.json is missing or older than 3 minutes (systemctl status direwolf-portal-status)"; fails=$((fails + 1))
+        fi
+    fi
+
     say "Range DNS ($RESOLVER)"
     for name in $SERVER_NAME $ALIASES; do
         got="$(dig +short +time=2 +tries=1 @"$RESOLVER" "$name" A 2>/dev/null | tail -n1 || true)"
@@ -186,7 +200,9 @@ fi
 say "2. The page (from links.conf)"
 tmpd="$(mktemp -d)"
 trap 'rm -rf "$tmpd"' EXIT
-python3 -I "$HERE/make-page.py" "$LINKS" "$tmpd/index.html" --title "$TITLE" --forgerange "$FORGERANGE_URL"
+status_flag=()
+[[ -n "${CHECKER_URL:-}" ]] && status_flag=(--status)
+python3 -I "$HERE/make-page.py" "$LINKS" "$tmpd/index.html" --title "$TITLE" --forgerange "$FORGERANGE_URL" "${status_flag[@]}"
 echo "   $(grep -c 'class="card' "$tmpd/index.html") entries"
 put "$tmpd/index.html" "$WEB_DIR/index.html" 644
 
@@ -221,6 +237,50 @@ if (( GO )); then
         else
             run systemctl restart nginx.service
         fi
+    fi
+fi
+
+# ---- 4. The Range status strip (from the service checker) ----
+say "4. Range status strip"
+STATUS_DIR="$WEB_DIR/status"
+STATUS_UNIT="/etc/systemd/system/direwolf-portal-status.service"
+STATUS_TIMER="/etc/systemd/system/direwolf-portal-status.timer"
+if [[ -z "${CHECKER_URL:-}" ]]; then
+    echo "   off (CHECKER_URL is empty in portal.conf)"
+else
+    run install -d -m 755 -o www-data -g www-data "$STATUS_DIR"
+    run install -d -m 755 "$(dirname "$CHECKER_CA")"
+    if [[ ! -s "$CHECKER_CA" ]]; then
+        run curl -fsS --max-time 10 -o "$CHECKER_CA" "$CA_ROOT_URL"
+    else
+        echo "   range CA root already in $CHECKER_CA"
+    fi
+    cat > "$tmpd/status.service" <<UNIT
+# Made by the Dire Wolf portal install.sh. Fetches the checker's public status for the page.
+# GET /v1/public needs no token and shows only up or down for the public range services.
+[Unit]
+Description=Range status for portal.lab (from the service checker)
+[Service]
+Type=oneshot
+User=www-data
+ExecStart=/bin/sh -c 'curl -fsS --noproxy "*" --max-time 15 --cacert "$CHECKER_CA" "$CHECKER_URL/v1/public" -o "$STATUS_DIR/status.json.tmp" && mv "$STATUS_DIR/status.json.tmp" "$STATUS_DIR/status.json"'
+UNIT
+    cat > "$tmpd/status.timer" <<UNIT
+[Unit]
+Description=Range status for portal.lab, every minute
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+UNIT
+    put "$tmpd/status.service" "$STATUS_UNIT" 644
+    put "$tmpd/status.timer" "$STATUS_TIMER" 644
+    if (( GO )); then
+        run systemctl daemon-reload
+        run systemctl enable --now direwolf-portal-status.timer
+        run systemctl start direwolf-portal-status.service || warn "The checker didn't answer. Is the core line in? (range repo network/devices/core/CHANGE-checker-public.txt)"
     fi
 fi
 

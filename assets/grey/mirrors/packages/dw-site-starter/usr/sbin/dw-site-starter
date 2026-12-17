@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """dw-site-starter: put the starter company website in /var/www/html.
 
-    sudo dw-site-starter install     (apt runs this for you)
-    sudo dw-site-starter marker      (put the team's marker back in the pages)
+    dw-site-starter install     (apt and dw-register run this for you)
+    dw-site-starter marker      (put the team's marker back in the pages)
+
+Run it as root (containers log in as root; elsewhere put sudo in front).
 
 The site gets the team's name (/etc/direwolf/team) and the team's marker
 (/etc/direwolf/marker). The range's service checker looks for the marker on
@@ -55,8 +57,7 @@ def team_values() -> tuple[str, str]:
     marker = read_one_line(MARKER_FILE)
     if not marker:
         print("dw-site-starter: this server has no team marker yet.", file=sys.stderr)
-        print("Run dw-register first (as root):   dw-register", file=sys.stderr)
-        print("Then run this again:     sudo dw-site-starter install", file=sys.stderr)
+        print("Next: run dw-register. It gets the marker and finishes the site.", file=sys.stderr)
         sys.exit(1)
     team = read_one_line(TEAM_FILE) or "Our Company"
     return marker, team
@@ -140,7 +141,7 @@ def install() -> None:
 
 def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
-        print("Run it with sudo.", file=sys.stderr)
+        print("Run it as root: sudo dw-site-starter", file=sys.stderr)
         return 1
     command = argv[1] if len(argv) > 1 else "install"
     if command == "install":

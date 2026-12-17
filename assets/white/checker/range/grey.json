@@ -1,0 +1,203 @@
+{
+  "cell": "grey",
+  "name": "grey-cell",
+  "about": "The range's fake internet. Every service here is shown to students on the Range status strip (\"public\": true). Delete a line for a server you haven't built yet, in your copy: /etc/checker/range/grey.json.",
+  "services": [
+    {
+      "id": "resolver",
+      "title": "Range DNS (resolver)",
+      "address": "172.16.11.10",
+      "ports": [
+        "udp/53",
+        "tcp/53"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "resolver"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "root-a",
+      "title": "Root DNS A",
+      "address": "172.16.11.11",
+      "ports": [
+        "udp/53",
+        "tcp/53"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "root-a"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "root-b",
+      "title": "Root DNS B",
+      "address": "172.16.11.12",
+      "ports": [
+        "udp/53",
+        "tcp/53"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "root-b"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "registrar",
+      "title": "Registrar (nic.lab)",
+      "address": "172.16.11.11",
+      "ports": [
+        "tcp/80"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "nic.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "reverse-dns",
+      "title": "Reverse DNS",
+      "address": "172.16.11.13",
+      "ports": [
+        "udp/53",
+        "tcp/53"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "reverse-dns"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "ca",
+      "title": "Certificates (ca.lab)",
+      "address": "172.16.11.20",
+      "ports": [
+        "tcp/80",
+        "tcp/443"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "ca.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "check",
+      "title": "Online checks (check.lab)",
+      "address": "172.16.11.30",
+      "ports": [
+        "tcp/80"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "check.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "portal",
+      "title": "Player portal (portal.lab)",
+      "address": "172.16.11.30",
+      "ports": [
+        "tcp/80"
+      ],
+      "public": true
+    },
+    {
+      "id": "mirror",
+      "title": "Packages (mirror.lab)",
+      "address": "172.16.11.40",
+      "ports": [
+        "tcp/80"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "mirror.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "whois",
+      "title": "Whois (whois.lab)",
+      "address": "172.16.11.43",
+      "ports": [
+        "tcp/43"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "whois.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "geoip",
+      "title": "GeoIP (geoip.lab)",
+      "address": "172.16.11.50",
+      "ports": [
+        "tcp/80"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "geoip.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "maps",
+      "title": "Maps (maps.lab)",
+      "address": "172.16.11.60",
+      "ports": [
+        "tcp/80"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "maps.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "mqtt",
+      "title": "City messages (mqtt.lab)",
+      "address": "172.16.11.83",
+      "ports": [
+        "tcp/1883"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "mqtt.lab"
+      },
+      "public": true,
+      "ping": true
+    },
+    {
+      "id": "time",
+      "title": "Time (time.lab)",
+      "address": "172.16.11.123",
+      "ports": [
+        "udp/123"
+      ],
+      "check": "core",
+      "vars": {
+        "asset": "time.lab"
+      },
+      "public": true,
+      "ping": true
+    }
+  ]
+}

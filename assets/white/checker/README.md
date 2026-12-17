@@ -87,8 +87,10 @@ Rules for check files:
 - **Levels:** `ping`, `handshake`, `health`, `integrity`. Each is a list of steps, and every step must pass. Leave
   out `ping` and `handshake` to use the built-in ones.
 - **A step:** `{"plugin": NAME, "args": [...]}`. Optional: `"when_port": "tcp/443"` (run only if the service has
-  that port), `"unless_port"`, and `"env": {"CHECK_PASSWORD": "{ldap_password}"}`. Use `env` for secrets, so they
-  don't show on the command line.
+  that port), `"unless_port"`, `"timeout": 40` (seconds, for a slow step; the default is `CHECK_TIMEOUT`), and
+  `"env": {"CHECK_PASSWORD": "{ldap_password}"}`. Use `env` for secrets, so they don't show on the command line.
+- **One check file for many services:** a service may say `"check": "core"` to use the check file for `core`
+  instead of the one named after its own id (the range's DNS servers all share one).
 - **Fields in `{braces}`**, from the most general to the most specific:
   1. the check file's `vars`
   2. the team's values (`checker vars set TEAM KEY VALUE`, or from ForgeRange)
@@ -164,6 +166,48 @@ On a fresh Ubuntu 24.04 container on WHITECELL (`172.16.12.60`, gateway `172.16.
 event's weights, and also takes points off for red (bi-directional scoring: a red hit, corruption or phone-home
 costs blue points). Integrity is where corruption shows up first: a defaced page loses its marker.
 
+## Live status: one board for the whole range
+
+Every check feeds one live status (`/var/lib/checker/live.json`): what is up right now, for every team and for
+the range itself. Scores never come from it; they come only from the round files.
+
+| Where checks come from | When | Scored? |
+|---|---|---|
+| Scored rounds | on the clock, during an event | yes (the round files) |
+| The range's own services (`range/grey.json`, `white.json`, `red.json`) | every `RANGE_SECONDS` (60), always | no |
+| **Check now**: a whole team, one server or one service | when a team or the teacher presses the button (ForgeRange) | no |
+| Team agents (inside checks) | each round | as part of the round |
+
+Each team × service has a state: **up** (every level passed), **degraded** (some), **down** (none), **waiting**
+(an inside service whose agent hasn't reported), **unknown** (nothing to check). A service that was up and now
+isn't is marked **regressed**, so the board can put it first. Every change of state goes into
+`/var/lib/checker/history.jsonl`, kept for `HISTORY_HOURS` (24). A scored event's full record is its round files.
+
+"Check now" checks the services that have an address, ignoring `since` (teams check before the teacher signs the
+tier off). Each button (team, server or service) can be pressed once per `CHECK_NOW_SECONDS` (60). Inside
+services are left to the team's agent.
+
+```bash
+sudo checker check Alpha                      # every service of team Alpha, now (the CLI skips the minute rule)
+sudo checker check Alpha --address 192.168.105.80
+sudo checker range                            # the range's own services, now
+sudo checker live                             # regressed first
+sudo checker history --hours 2
+```
+
+### The range's own services (grey, white, red)
+
+The range cells have service lists of their own in `range/` (copied to `/opt/checker/range`). Put your own copy
+in `/etc/checker/range/` (same file name) to change one, for example to take out a server you haven't built
+yet. The grey and white servers use the `core` check: its `dw_core` plugin runs **core-check's own tests**
+(`assets/white/core-check`) for one board row, so the tests that used to run by hand on the Kali box now run
+here every minute, and there is one set of tests to keep. `install.sh` copies core-check.py to `/opt/checker/lib`.
+
+A service with `"public": true` is on the **students' Range status strip** (`GET /v1/public`, no token, up or
+down only): every grey server, ForgeRange and the checker. White tools (greyctl, Oxidized, syslog) and the red
+cell are never on it. portal.lab shows the strip (`assets/grey/portal`), so students can still see it when
+ForgeRange is down. That needs one line on the core: `network/devices/core/CHANGE-checker-public.txt`.
+
 ## Inside checks: the agent (distributed scoring)
 
 Some services can only be seen from inside a team's network (the domain controller, the office PC). The checker
@@ -184,8 +228,8 @@ on the team's Proxmox under the teacher's account, not a student's. Results it s
 
 ## API
 
-`Authorization: Bearer chk_...` on every call except `/v1/health`. Scopes: `read`, `control` (and `admin`, the same
-for now), `agent:TEAM`.
+`Authorization: Bearer chk_...` on every call except `/v1/health` and `/v1/public`. Scopes: `public` (the
+students' strip only), `read`, `control` (and `admin`, the same for now), `agent:TEAM`.
 
 | Call | Scope | What |
 |---|---|---|
@@ -201,6 +245,11 @@ for now), `agent:TEAM`.
 | `GET /v1/rounds/latest`, `/v1/rounds/N` | read | one round, every result and plugin line |
 | `GET /v1/board` | read | latest round as a teams × services grid |
 | `GET /v1/scores` | read | levels summed over all rounds |
+| `GET /v1/public` | none | the students' strip: public range services, up or down only |
+| `GET /v1/live?since=SEQ&team=T&cell=C` | read | live status; entries changed or checked after `SEQ` (ask again with the `seq` you got) |
+| `GET /v1/history?team=T&cell=C&hours=N` | read | changes of state, newest first |
+| `POST /v1/check` | control | `{"team": "Alpha", "address"?: "...", "service"?: "website"}`: check now, unscored. `429 {"wait": s}` within a minute |
+| `GET` / `POST /v1/range` | read / control | the range's own lists / check them now |
 | `GET /v1/agent/work`, `POST /v1/agent/results` | agent:TEAM | the inside-check agent |
 
 ## Tests

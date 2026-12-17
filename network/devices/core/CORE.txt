@@ -239,6 +239,8 @@ ip access-list extended WHITE-PROTECT
  permit tcp any host 172.16.12.20 eq www
  permit tcp any host 172.16.12.20 eq 443
  permit udp any host 172.16.12.30 eq syslog
+ remark portal.lab reads the checker's public status (students' Range status strip)
+ permit tcp host 172.16.11.30 host 172.16.12.60 eq 8443
  remark instructor
  permit ip host <INSTRUCTOR_IP> 172.16.12.0 0.0.0.255
  deny   ip any any log

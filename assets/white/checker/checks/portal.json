@@ -1,0 +1,10 @@
+{
+  "service": "portal",
+  "title": "Player portal",
+  "about": "Health: portal.lab's page loads and is the portal.",
+  "levels": {
+    "health": [
+      {"plugin": "dw_http", "args": ["--host", "{address}", "--hostname", "portal.lab", "--contains", "portal"]}
+    ]
+  }
+}

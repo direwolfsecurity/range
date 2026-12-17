@@ -1,0 +1,16 @@
+{
+  "cell": "red",
+  "name": "red-cell",
+  "about": "The red cell. Instructors only: never shown to students.",
+  "services": [
+    {
+      "id": "caldera",
+      "title": "Caldera",
+      "address": "172.16.13.10",
+      "ports": [
+        "tcp/8888"
+      ],
+      "public": false
+    }
+  ]
+}
