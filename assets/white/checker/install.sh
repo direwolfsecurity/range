@@ -123,20 +123,9 @@ else
 fi
 
 # The service runs with NoNewPrivileges, which turns off ping's own permission (cap_net_raw).
-# Plain "ping sockets" need no permission once every group may use them. A container keeps
-# this setting in its own network, so it changes nothing on the Proxmox host.
-PING_SYSCTL="/etc/sysctl.d/60-checker-ping.conf"
-if [[ "$(cat /proc/sys/net/ipv4/ping_group_range 2>/dev/null)" == $'0\t2147483647' ]]; then
-    echo "   ping sockets: allowed"
-else
-    if (( GO )); then
-        echo "net.ipv4.ping_group_range = 0 2147483647" > "$PING_SYSCTL"
-        echo "   installed: $PING_SYSCTL"
-    else
-        echo "   would install: $PING_SYSCTL (lets the checker ping)"
-    fi
-    run sysctl -p "$PING_SYSCTL"
-fi
+# The unit gives the service that one permission back (AmbientCapabilities below). The older
+# ping_group_range setting can't be used: an unprivileged container won't take it.
+[[ -f /etc/sysctl.d/60-checker-ping.conf ]] && run rm -f /etc/sysctl.d/60-checker-ping.conf
 
 say "2. The checker user and its folders"
 if id checker >/dev/null 2>&1; then echo "   user checker exists"; else run useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin checker; fi
@@ -206,6 +195,8 @@ EnvironmentFile=$ETC/agent.conf
 ExecStart=/bin/sh -c 'exec /usr/bin/python3 $OPT/checker.py agent --central "\$CENTRAL" --ca "\$CA"'
 Restart=always
 RestartSec=10
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -227,6 +218,8 @@ Group=checker
 Environment=CHECKER_CONF=$ETC/checker.conf
 ExecStart=/usr/bin/python3 $OPT/checker.py serve
 Restart=on-failure
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
