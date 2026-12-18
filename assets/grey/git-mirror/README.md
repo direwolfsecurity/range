@@ -98,8 +98,8 @@ You need: the mirror box (container 115) built and working (`../mirrors/`), and 
 | See what is there | `http://git.lab/` |
 | Copy another public repo | Add `OWNER/REPO` to `repos.txt`, `git pull` in the box, then `sudo bash install.sh --go` |
 | Get the newest commit now (not in 15 minutes) | `sudo bash install.sh --sync` in the box |
-| Push a change | From your own PC, to GitHub. git.lab will have it within 15 minutes. |
-| Stop a box using git.lab | `sudo git config --system --unset-all url.http://git.lab/.insteadOf` |
+| Push a change | `git push` still goes to the real GitHub (setup.sh keeps pushes there), so push from a box that can reach it, like your own PC. git.lab has it within 15 minutes. |
+| Stop a box using git.lab | `sudo git config --system --unset-all url.http://git.lab/.insteadOf` (setup.sh shows the second line) |
 
 A repo that is not in `repos.txt` gives `repository not found` on a box that ran `setup.sh`, because every
 `github.com` address goes to git.lab. Add it to `repos.txt`, or clone it with the full GitHub address on a box that

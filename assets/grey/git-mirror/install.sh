@@ -337,6 +337,7 @@ cat > "$tmp_dir/setup.sh" <<EOF
 # After this, "git clone https://github.com/OWNER/REPO" and "git pull" in old clones use
 # $SERVER_NAME. Only repos on http://$SERVER_NAME/ work. Pushing is not possible.
 # Undo:  sudo git config --system --unset-all url.http://$SERVER_NAME/.insteadOf
+#        sudo git config --system --unset-all url.https://github.com/.pushInsteadOf
 set -e
 if ! command -v git >/dev/null 2>&1; then
     echo "git is not installed. Install it first: sudo apt install git"
@@ -345,6 +346,9 @@ fi
 git config --system --unset-all url.http://$SERVER_NAME/.insteadOf 2>/dev/null || true
 git config --system --add url.http://$SERVER_NAME/.insteadOf https://github.com/
 git config --system --add url.http://$SERVER_NAME/.insteadOf http://github.com/
+# Pushes still go to the real GitHub (git.lab refuses them anyway).
+git config --system --unset-all url.https://github.com/.pushInsteadOf 2>/dev/null || true
+git config --system --add url.https://github.com/.pushInsteadOf https://github.com/
 echo "git on this box now gets github.com repos from http://$SERVER_NAME/ (read-only)."
 EOF
 put "$tmp_dir/setup.sh" "$WEB_DIR/setup.sh" 644
