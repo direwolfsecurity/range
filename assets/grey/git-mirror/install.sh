@@ -448,10 +448,12 @@ if (( GO )); then
     systemctl enable --now nginx >/dev/null 2>&1 || true
     systemctl reload nginx || systemctl restart nginx
     echo "   nginx reloaded"
-    systemctl enable --now direwolf-git-sync.timer >/dev/null
-    echo "   timer on"
     say "Pulling every repo now (the first time copies them whole)"
+    # The pull program takes a lock, so this waits if the timer's pull is already running.
     runuser -u "$SYNC_USER" -- /usr/local/sbin/git-mirror-sync || warn "some repos did not pull (see above)"
+    # Turn the timer on after the first pull, so the two do not start together.
+    systemctl enable --now direwolf-git-sync.timer >/dev/null
+    echo "   timer on (every $SYNC_MINUTES minutes)"
     say "This box's own git uses $SERVER_NAME too"
     sh "$WEB_DIR/setup.sh"
 else
