@@ -32,6 +32,15 @@ export GIT_TERMINAL_PROMPT=0
 PAGE_ONLY=0
 [[ "${1:-}" == "--page" ]] && PAGE_ONLY=1
 
+# Only one pull at a time. The timer and "install.sh --go/--sync" can start at the same moment;
+# two pulls into the same copy break it. The second one waits for the first (up to 30 minutes).
+LOCK="/var/lib/direwolf-git/sync.lock"
+exec 9>>"$LOCK"
+if ! flock -w 1800 9; then
+    echo "Another pull has run for 30 minutes. Giving up this time."
+    exit 1
+fi
+
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >&2; }   # stderr: stdout is the status line
 
 # Read repos.txt: one OWNER/REPO per line, skip notes and empty lines.
@@ -60,6 +69,8 @@ sync_one() {
     if [[ ! -d "$dir" ]]; then
         log "$repo: first copy"
         mkdir -p "$(dirname "$dir")"
+        # A half-made copy from a pull that was stopped: start it again.
+        rm -rf "$dir.new"
         if ! git "${git_opts[@]}" clone --quiet --bare "$url" "$dir.new" 2>"/tmp/git-sync.$$"; then
             result="fail"; note="$(tail -n 1 "/tmp/git-sync.$$")"
             rm -rf "$dir.new"
