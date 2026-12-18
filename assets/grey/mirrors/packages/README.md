@@ -7,6 +7,7 @@ when `repo.sh --go` runs on mirror.lab (see `../README.md`, "Our own packages").
 |---|---|---|
 | `direwolf-register` | every team server | `dw-register` (as root, no code: ForgeRange finds the team from the box's network) adds the box to ForgeRange's Range inventory and its team, and saves the team's marker in `/etc/direwolf/marker` |
 | `dw-site-starter` | the team's web server (ladder Tier 3) | Starter company website with the team's name and marker (footer "Site code" line + `dw-marker.txt`). Leaves junk on purpose (`backup.zip`, `files/` with listing on) unless `DW_SITE_CLEAN=1`. `dw-site-starter marker` re-plants the marker. Installed before `dw-register`, it waits for the marker; `dw-register` then finishes the site itself |
+| `dw-beacon` | any box the red cell has taken | `dw-beacon install TOKEN` calls home to ForgeRange every minute (cron) with the red player's token, the box name and whether it runs as root or a user; ForgeRange scores the red player for every round the beacon keeps calling. `dw-beacon remove` stops it |
 | `direwolf-redcell` | red cell Kali boxes | `sudo dw-redcell enroll CODE` (red zone), then `sudo dw-redcell agent on` runs Caldera's agent, downloaded from caldera.lab |
 
 ## Add a package

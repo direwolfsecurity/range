@@ -147,17 +147,22 @@ asks for. Debian's expiry dates are there to stop the first one: what did we hav
 ## Our own packages (`repo.sh`)
 
 The mirror hands out other people's packages. `repo.sh` hands out ours, from the same server at
-`http://mirror.lab/direwolf/`: `direwolf-register` (team servers add themselves to ForgeRange) and
-`direwolf-redcell` (red cell Kali boxes phone home to ForgeRange and Caldera). The package sources
-are the folders in `packages/` (see `packages/README.md`).
+`http://mirror.lab/direwolf/`: `direwolf-register` (team servers add themselves to ForgeRange),
+`direwolf-redcell` (red cell Kali boxes phone home to ForgeRange and Caldera) and `dw-beacon` (a red
+player drops it on a box they have taken; it phones ForgeRange over HTTPS so the token is encrypted).
+The package sources are the folders in `packages/` (see `packages/README.md`).
 
 - **Signed.** `repo.sh` makes an ed25519 signing key on mirror.lab the first time (in
   `/etc/direwolf-repo`, root only). The key never leaves the server. Back that folder up: a new key
   means every box runs `setup.sh` again.
 - **Offline.** Building needs only `dpkg-deb`, `apt-ftparchive` and `gpg`, which come from the mirror.
 - **Settings** are in `repo.conf`: the repo address, ForgeRange's registration address (`ENROLL_URL`,
-  default `http://register.lab`, ForgeRange on plain port 80) and Caldera (`CALDERA_URL`, `CALDERA_GROUP`). They are written
-  into the packages when they are built.
+  default `http://register.lab`, ForgeRange on plain port 80), the red beacon's call-home address
+  (`BEACON_URL`, default `https://register.lab`, encrypted) and Caldera (`CALDERA_URL`,
+  `CALDERA_GROUP`). They are written into the packages when they are built. For `dw-beacon`'s
+  certificate check to pass, ForgeRange's certificate must be valid for `register.lab` (add it as a
+  subject name when you issue the cert from ca.lab, or install the beacon with `--insecure` to encrypt
+  without checking who answers).
 
 On mirror.lab (`pct enter 115` first), after `install.sh --go` (it adds the `/direwolf/` location):
 
