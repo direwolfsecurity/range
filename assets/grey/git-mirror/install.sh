@@ -392,9 +392,15 @@ server {
         fastcgi_param GIT_HTTP_EXPORT_ALL 1;
         fastcgi_param PATH_INFO /\$gitrepo.git/\$gitpath;
         # The copies belong to $SYNC_USER, the web server runs as www-data. Tell git that is fine.
-        fastcgi_param GIT_CONFIG_COUNT 1;
+        # Also allow partial clones (--filter=blob:none --sparse, how range boxes get one folder),
+        # and the later "give me this one missing file" requests they make, like GitHub does.
+        fastcgi_param GIT_CONFIG_COUNT 3;
         fastcgi_param GIT_CONFIG_KEY_0 safe.directory;
         fastcgi_param GIT_CONFIG_VALUE_0 *;
+        fastcgi_param GIT_CONFIG_KEY_1 uploadpack.allowFilter;
+        fastcgi_param GIT_CONFIG_VALUE_1 true;
+        fastcgi_param GIT_CONFIG_KEY_2 uploadpack.allowAnySHA1InWant;
+        fastcgi_param GIT_CONFIG_VALUE_2 true;
     }
 
     location / {
