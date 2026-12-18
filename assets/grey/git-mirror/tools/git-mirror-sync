@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# git-mirror-sync - pull every repo in repos.txt from GitHub into git.lab's copies.
+#
+# Runs as the user "gitmirror" (a systemd timer, every SYNC_MINUTES). It only fetches: it never
+# pushes anything anywhere. A repo that can't be reached keeps its last good copy.
+#
+# This box uses the range resolver, where github.com does not exist. So we ask real internet DNS
+# (UPSTREAM_DNS) for github.com's address and hand it to git with http.curloptResolve.
+# The connection is still HTTPS to github.com with GitHub's real certificate.
+#
+# Usage: git-mirror-sync          (pull all repos, then write the web page)
+#        git-mirror-sync --page   (only write the web page)
+#
+# License: GPL-3.0, Dire Wolf Security.
+
+set -uo pipefail
+
+SETTINGS="/etc/direwolf-git/settings"
+REPOS="/etc/direwolf-git/repos.txt"
+STATUS="/var/lib/direwolf-git/status"
+PAGE="/var/www/direwolf-git/index.html"
+
+[[ -f "$SETTINGS" ]] || { echo "Missing $SETTINGS. Run install.sh --go first."; exit 1; }
+# shellcheck source=/dev/null
+source "$SETTINGS"
+
+# Never read /etc/gitconfig: on this box it sends github.com to git.lab (setup.sh), which is
+# this box itself. The copies must come from the real GitHub.
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_TERMINAL_PROMPT=0
+
+PAGE_ONLY=0
+[[ "${1:-}" == "--page" ]] && PAGE_ONLY=1
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >&2; }   # stderr: stdout is the status line
+
+# Read repos.txt: one OWNER/REPO per line, skip notes and empty lines.
+read_repos() {
+    sed -e 's/#.*//' -e 's/[[:space:]]//g' "$REPOS" | grep -E '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || true
+}
+
+# Get the old status line of a repo (repo|result|last good time|last try time|commit|note).
+old_status() {
+    [[ -f "$STATUS" ]] && grep -F "$1|" "$STATUS" | head -n 1
+}
+
+# Look up github.com on real internet DNS. Prints one IPv4 address, or nothing.
+github_ip() {
+    dig +short +time=3 +tries=2 @"$UPSTREAM_DNS" github.com A 2>/dev/null \
+        | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -n 1
+}
+
+# Pull one repo. $1 = OWNER/REPO, $2 = github.com's address. Prints the new status line.
+sync_one() {
+    local repo="$1" ip="$2" dir="$GIT_DIR/$1.git" now note="" result="ok"
+    local url="https://github.com/$repo.git"
+    local -a git_opts=(-c "http.curloptResolve=github.com:443:$ip" -c credential.helper= -c core.askPass=true)
+    now="$(date '+%F %T')"
+
+    if [[ ! -d "$dir" ]]; then
+        log "$repo: first copy"
+        mkdir -p "$(dirname "$dir")"
+        if ! git "${git_opts[@]}" clone --quiet --bare "$url" "$dir.new" 2>"/tmp/git-sync.$$"; then
+            result="fail"; note="$(tail -n 1 "/tmp/git-sync.$$")"
+            rm -rf "$dir.new"
+        else
+            mv "$dir.new" "$dir"
+            # Only branches and tags: not GitHub's pull-request refs. Deleted branches go away too.
+            git -C "$dir" config --replace-all remote.origin.fetch '+refs/heads/*:refs/heads/*'
+            git -C "$dir" config --add remote.origin.fetch '+refs/tags/*:refs/tags/*'
+            git -C "$dir" config remote.origin.prune true
+            # Read-only for the world, so pushing to this copy is never possible.
+            git -C "$dir" config http.receivepack false
+        fi
+    elif ! GIT_TERMINAL_PROMPT=0 git "${git_opts[@]}" -C "$dir" fetch --quiet --prune origin 2>"/tmp/git-sync.$$"; then
+        result="fail"; note="$(tail -n 1 "/tmp/git-sync.$$")"
+    fi
+    rm -f "/tmp/git-sync.$$"
+
+    local good="$now" commit=""
+    if [[ "$result" == "fail" ]]; then
+        log "$repo: could not pull ($note). Keeping the last good copy."
+        good="$(old_status "$repo" | cut -d'|' -f3)"
+        [[ -n "$good" ]] || good="never"
+    fi
+    if [[ -d "$dir" ]]; then
+        commit="$(git -C "$dir" log -1 --format='%h %cs %s' HEAD 2>/dev/null | cut -c1-80 | tr -d '|<>&')"
+    fi
+    note="$(printf '%s' "$note" | tr -d '|<>&' | cut -c1-120)"
+    printf '%s|%s|%s|%s|%s|%s\n' "$repo" "$result" "$good" "$now" "$commit" "$note"
+}
+
+# Write the small web page at http://git.lab/ from the status file.
+write_page() {
+    local tmp rows="" repo result good tried commit note
+    tmp="$(mktemp)"
+    while IFS='|' read -r repo result good tried commit note; do
+        [[ -n "$repo" ]] || continue
+        local mark="OK"
+        [[ "$result" == "fail" ]] && mark="NOT PULLED: $note"
+        rows+="<tr><td><code>http://$SERVER_NAME/$repo.git</code></td><td>$good</td><td>$commit</td><td>$mark</td></tr>"$'\n'
+    done < <(cat "$STATUS" 2>/dev/null)
+    cat > "$tmp" <<EOF
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>$SERVER_NAME - range git mirror</title>
+<style>body{font-family:sans-serif;max-width:60em;margin:2em auto;padding:0 1em;line-height:1.5}
+code{background:#eee;padding:0 .3em}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2em .6em;text-align:left}</style>
+</head>
+<body>
+<h1>$SERVER_NAME</h1>
+<p>Read-only copies of GitHub repos for the range. They are pulled from GitHub every $SYNC_MINUTES minutes.
+You can clone and pull here. You can not push.</p>
+<p>Set up a box once, then use the normal GitHub address:</p>
+<pre>curl -fsS http://$SERVER_NAME/setup.sh | sudo sh
+git clone https://github.com/direwolfsecurity/range</pre>
+<table>
+<tr><th>Clone address</th><th>Last pulled</th><th>Newest commit</th><th>State</th></tr>
+$rows</table>
+<p>Page made $(date '+%F %T').</p>
+<p>Try it: run <code>git config --system --get-regexp url</code>. How does git end up here when you
+typed github.com? What would an attacker who controls this server be able to do?</p>
+</body>
+</html>
+EOF
+    install -m 644 "$tmp" "$PAGE"
+    rm -f "$tmp"
+}
+
+if (( ! PAGE_ONLY )); then
+    ip="$(github_ip)"
+    new_status="$(mktemp)"
+    if [[ -z "$ip" ]]; then
+        log "Could not look up github.com on $UPSTREAM_DNS (no internet?). Keeping every copy as it is."
+    fi
+    while read -r repo; do
+        if [[ -z "$ip" ]]; then
+            line="$(old_status "$repo")"
+            [[ -n "$line" ]] || line="$repo|fail|never|$(date '+%F %T')||no internet"
+            # Mark it as not pulled this time, keep the last good time.
+            IFS='|' read -r r _ good _ commit _ <<<"$line"
+            printf '%s|fail|%s|%s|%s|no internet\n' "$r" "$good" "$(date '+%F %T')" "$commit" >> "$new_status"
+        else
+            sync_one "$repo" "$ip" >> "$new_status"
+        fi
+    done < <(read_repos)
+    install -m 644 "$new_status" "$STATUS"
+    rm -f "$new_status"
+    log "Done: $(grep -c '|ok|' "$STATUS") pulled, $(grep -c '|fail|' "$STATUS") not pulled."
+fi
+write_page

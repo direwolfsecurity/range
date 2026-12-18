@@ -19,6 +19,10 @@ It works for:
 | Disk | 200 GB, on the `rangedata` storage. The copies may use up to 170 GB (`CACHE_MAX`). |
 | Ports | 80 (HTTP) only |
 
+This box is also `git.lab`, the range's git mirror (`../git-mirror/`). That build gives it a second, outside network
+card (`10.10.35.10`, never routed into the range), so the mirror reaches the real package servers with the core's
+internet uplink shut.
+
 ## How it works
 
 1. A stock box asks DNS for `archive.ubuntu.com` (or `deb.debian.org`, `http.kali.org` ...).

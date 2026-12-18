@@ -4,7 +4,7 @@ Grey assets are the fake internet. Neither team controls them; either team may u
 They live on VLAN 110 (GREY, 172.16.11.0/24), mostly on pve-r05.
 
 This list was agreed on 2026-11-13. It is in rough build order. The Status column says what is built.
-Addresses in use or proposed on GREY: resolver 172.16.11.10, roots 172.16.11.11 and .12, reverse DNS .13, CA .20, connectivity check .30, Ubuntu mirror .40, whois .43, GeoIP .50, maps .60, MQTT .83, NTP .123.
+Addresses in use or proposed on GREY: resolver 172.16.11.10, roots 172.16.11.11 and .12, reverse DNS .13, CA .20, connectivity check .30, Ubuntu mirror and git mirror .40, whois .43, GeoIP .50, maps .60, MQTT .83, NTP .123.
 
 ## The rule that ties it together
 
@@ -45,6 +45,7 @@ To build the whole core on a Proxmox host in one go (containers, installs, names
 | 15 | MQTT broker | `mqtt\` | Mosquitto for Cyber City tiles, at `mqtt.lab`. Open mode for attack labs, secure mode (logins, per-tile rights, optional TLS) for defend labs. | Script written and tested on a test machine, not built on the range yet |
 | 16 | Range control (white cell) | `..\white\control\` | `greyctl` and its API: exercise teams and domains, snapshots, reset to zero. The way ForgeRange changes the grey cell. Lives on WHITECELL because grey is in scope during exercises. | Script written and tested on a test machine, not built on the range yet |
 | 17 | Player portal | `portal\` | `portal.lab`: one page that links to every site a player needs (ca.lab, mirror.lab, nic.lab, whois.lab, geoip.lab, maps.lab ...), each with an "answers" check from the player's browser. Plain nginx page, usually on the check.lab server. Edit `links.conf`. | Script written and tested on a test machine, not built on the range yet |
+| 18 | Git mirror | `git-mirror\` | `git.lab` (.40, on the mirror.lab box): read-only copies of our public GitHub repos, pulled every 15 minutes on a second, outside network card that never routes into the range. Boxes run `setup.sh` once, then `git clone https://github.com/...` and `git pull` come from git.lab. Not item 12 (Gitea is a target; this is plumbing). | Script written and tested on a test machine, not built on the range yet |
 
 Two jobs are part of other builds, not assets of their own:
 
@@ -60,12 +61,13 @@ which of its steps is which, and has a bold **Now switch ... DNS to `172.16.11.1
 |---|---|---|
 | Building: `git clone`, `apt`, downloads in `install.sh` | Real internet DNS (your network's own, or `1.1.1.1`) | The range resolver knows only range names. It can't find `github.com` or Ubuntu's package servers. |
 | As soon as the install step is done, and from then on | `172.16.11.10`, the range resolver | The box is part of the fake internet now, and must find `nic.lab`, `ca.lab` and the rest. |
-| Later, for a `git pull` or a new package | Real internet DNS for a few minutes, then back | Same as building. |
+| Later, for a `git pull` | The range resolver: once `git.lab` is built and the box ran its `setup.sh`, pulls come from git.lab | `git-mirror\` |
+| Later, for a new package | The range resolver: mirror.lab hands out Ubuntu, Debian, Kali and Pi OS packages | `mirrors\` |
 
 - **Order.** The two roots and the resolver stay on internet DNS until the resolver works (`root-dns\` step 4). Then they switch.
   Every other box switches after that, because 172.16.11.10 must answer first.
 - **Re-runs need no internet.** Running a build script's `--go` again works on range DNS: its packages are already installed.
-  Only `git pull` and new packages need internet DNS.
+  Only `git pull` and new packages need internet DNS, and with git.lab and mirror.lab built, not even those.
 - **Needs both at once?** Install the packages on internet DNS first, then switch, then do the range part. Examples: certbot
   (install it, switch, then ask `ca.lab` for a certificate), and the GeoIP web server client (use geoip.lab's address, not its name).
   The check server and geoip.lab install certbot even with HTTPS off, so turning HTTPS on later needs no internet.
