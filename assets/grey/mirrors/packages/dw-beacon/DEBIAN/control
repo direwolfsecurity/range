@@ -1,0 +1,15 @@
+Package: dw-beacon
+Version: 0.1.0
+Architecture: all
+Maintainer: Dire Wolf Security <range@direwolfsecurity.com>
+Section: admin
+Priority: optional
+Homepage: https://github.com/direwolfsecurity/range
+Depends: curl
+Description: red cell phone-home for the Dire Wolf range
+ dw-beacon calls back to ForgeRange from a box the red cell has taken, with
+ the red player's token, the box name, and whether it runs as root or a
+ normal user. ForgeRange works out which blue team the box belongs to and
+ scores the red player for every scoring round the beacon keeps calling. It
+ is meant to be installed with a cron job so it keeps calling. No key is
+ stored; the token is the red player's own, from their ForgeRange page.

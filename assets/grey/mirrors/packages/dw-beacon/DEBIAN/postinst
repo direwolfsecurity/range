@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    echo
+    echo "dw-beacon is installed. On a box you have taken, run:"
+    echo "    dw-beacon install YOUR-TOKEN     (your token is on your ForgeRange page)"
+    echo "It then calls home every minute. 'dw-beacon remove' stops it."
+    echo
+fi
+exit 0
