@@ -1,7 +1,8 @@
 #!/bin/sh
 # dw-beacon - a red cell phone-home for the Dire Wolf range.
 #
-#   dw-beacon install TOKEN [--url URL]   write the config, call home once,
+#   dw-beacon install TOKEN [--url URL] [--ca FILE] [--insecure]
+#                                         write the config, call home once,
 #                                         and add a cron job that keeps calling
 #   dw-beacon once                        call home one time
 #   dw-beacon status                      show the config and the last result
@@ -12,6 +13,14 @@
 # root or a normal user. ForgeRange works out the blue team from the address
 # the call comes from and scores the red player each round the beacon keeps
 # calling. Red usually installs it with a cron job so it survives a reboot.
+#
+# The call goes over HTTPS, so the token is encrypted on the wire and blue
+# cannot read it by sniffing. By default dw-beacon also checks the server's
+# certificate against the range root, so a man in the middle cannot pose as
+# ForgeRange and collect the token. For that check to pass, ForgeRange's
+# certificate must be valid for the name in URL (register.lab). Pass --ca FILE
+# to trust a specific root, or --insecure to encrypt WITHOUT checking who
+# answers (a man in the middle could then read the token).
 #
 # Plain shell and curl only, so it runs on almost any Linux box. No key is
 # stored: the token is the red player's own, from their ForgeRange page.
@@ -24,11 +33,15 @@ CONF=/etc/direwolf/beacon.conf
 CRON=/etc/cron.d/dw-beacon
 TIMER=dw-beacon            # systemd timer name, used only when there is no cron
 STATE=/var/lib/dw-beacon
-VERSION=0.1.0
+VERSION=0.2.0
 
 # Defaults; the config file overrides them.
-URL=http://register.lab
+URL=https://register.lab
 TOKEN=
+# VERIFY=1 checks the server certificate against the range root (or CAFILE).
+# VERIFY=0 still encrypts but does NOT check who answers.
+VERIFY=1
+CAFILE=
 
 die() { echo "dw-beacon: $*" >&2; exit 1; }
 
@@ -38,7 +51,24 @@ load_conf() {
 }
 
 usage() {
-    sed -n '4,9p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'USAGE'
+dw-beacon install TOKEN [--url URL] [--ca FILE] [--insecure]
+                              write the config, call home once,
+                              and add a cron job that keeps calling
+dw-beacon once                call home one time
+dw-beacon status              show the config and the last result
+dw-beacon remove              stop calling and remove the config
+USAGE
+}
+
+# The TLS options curl should use, from VERIFY and CAFILE. Prints nothing when
+# the system trust store is enough.
+tls_opts() {
+    if [ "$VERIFY" = 0 ]; then
+        printf '%s' '-k'
+    elif [ -n "$CAFILE" ] && [ -r "$CAFILE" ]; then
+        printf '%s %s' '--cacert' "$CAFILE"
+    fi
 }
 
 # root if we are uid 0, or if sudo would give it without a password, or if the
@@ -86,7 +116,9 @@ send_once() {
         "$(json_str "$priv")" "$(json_str "$(uname -sr 2>/dev/null)")" "$(json_str "$addr")" "$VERSION")
 
     target="$URL/api/beacon"
-    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+    # $tls is intentionally unquoted so its words become separate curl options.
+    tls=$(tls_opts)
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 $tls \
         -H 'Content-Type: application/json' -X POST --data "$body" "$target" 2>/dev/null || echo 000)
 
     mkdir -p "$STATE" 2>/dev/null || true
@@ -138,16 +170,23 @@ do_install() {
     [ -n "$token" ] || die "give your token: dw-beacon install TOKEN"
     shift || true
     url=
+    ca=
+    verify=
     while [ $# -gt 0 ]; do
         case "$1" in
             --url) url=${2:-}; shift 2 ;;
+            --ca) ca=${2:-}; shift 2 ;;
+            --insecure) verify=0; shift ;;
             *) die "unknown option: $1" ;;
         esac
     done
     load_conf
     [ -n "$url" ] && URL=$url
+    [ -n "$ca" ] && CAFILE=$ca
+    [ -n "$verify" ] && VERIFY=$verify
     mkdir -p /etc/direwolf
-    printf '# written by dw-beacon install\nURL=%s\nTOKEN=%s\n' "$URL" "$token" > "$CONF"
+    printf '# written by dw-beacon install\nURL=%s\nTOKEN=%s\nVERIFY=%s\nCAFILE=%s\n' \
+        "$URL" "$token" "$VERIFY" "$CAFILE" > "$CONF"
     chmod 600 "$CONF"
     echo "saved to $CONF."
     send_once
@@ -168,6 +207,13 @@ do_remove() {
 do_status() {
     load_conf
     echo "URL:    $URL"
+    if [ "$VERIFY" = 0 ]; then
+        echo "Server: encrypted, identity NOT checked (--insecure)"
+    elif [ -n "$CAFILE" ]; then
+        echo "Server: encrypted, checked against $CAFILE"
+    else
+        echo "Server: encrypted, checked against the system/range root"
+    fi
     if [ -n "$TOKEN" ]; then
         echo "Token:  set (${TOKEN%"${TOKEN#????}"}...)"
     else

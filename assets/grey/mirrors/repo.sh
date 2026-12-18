@@ -146,6 +146,7 @@ fill_in() {
     local file="$1" version="$2"
     grep -Iq . "$file" 2>/dev/null || return 0      # skip binary files
     sed -i -e "s#@ENROLL_URL@#$ENROLL_URL#g" \
+           -e "s#@BEACON_URL@#$BEACON_URL#g" \
            -e "s#@CALDERA_URL@#$CALDERA_URL#g" \
            -e "s#@CALDERA_GROUP@#$CALDERA_GROUP#g" \
            -e "s#@REPO_URL@#$REPO_URL#g" \
