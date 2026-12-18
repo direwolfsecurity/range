@@ -1,0 +1,15 @@
+# repos.txt - the GitHub repos git.lab copies. One OWNER/REPO per line. # starts a note.
+# PUBLIC repos only: this box holds no GitHub token, so a private repo fails to copy.
+# Add a line, then run: sudo bash install.sh --go   (or wait for the next pull)
+# Take a line away and its copy stays until you delete /srv/git/OWNER/REPO.git by hand.
+
+# ---- Dire Wolf Security (public) ----
+direwolfsecurity/range
+direwolfsecurity/forgerange
+direwolfsecurity/labs
+direwolfsecurity/learn
+
+# ---- Outside projects (examples, off: take away the # to copy one) ----
+# Caldera is bundled off the range (assets/red/caldera/bundle.sh needs npm), so it is not needed here.
+# openmaptiles/osm-bright-gl-style
+# openmaptiles/fonts
