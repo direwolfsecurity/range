@@ -8,6 +8,7 @@ direwolfsecurity/range
 direwolfsecurity/forgerange
 direwolfsecurity/labs
 direwolfsecurity/learn
+direwolfsecurity/classcoin
 
 # ---- Outside projects (examples, off: take away the # to copy one) ----
 # Caldera is bundled off the range (assets/red/caldera/bundle.sh needs npm), so it is not needed here.
