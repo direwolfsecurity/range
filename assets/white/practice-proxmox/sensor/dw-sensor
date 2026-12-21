@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""dw-sensor - the Practice lab sensor's helper. Runs inside the sensor VM.
+
+The sensor VM has one network card on every lab bridge of its Proxmox server
+and no address on any of them, so it only listens. Suricata writes flow
+records and IDS alerts; tcpdump keeps a rolling capture per lab bridge.
+
+ForgeRange never logs in here. It runs these commands through the QEMU guest
+agent, then reads the files they write (the agent reads at most 16 MiB a
+file, so big outputs are cut into parts):
+
+  dw-sensor setup                      at boot: name the lab cards, write Suricata's config
+  dw-sensor status                     JSON: the sensor's clock, cards, Suricata, rules, disk
+  dw-sensor events  --iface lab1003 --since T --until T --out NAME
+                                       flows + alerts of one bridge in a time window
+  dw-sensor capture --iface lab1003 --since T --until T --out NAME [--max-mb 50]
+                                       the packets of one bridge in a time window (.pcap)
+  dw-sensor rotate                     start a new eve.json (hourly timer)
+  dw-sensor clean [NAME]               delete one output, or everything older than the keep time
+
+T is seconds since 1970 (UTC), in the sensor's own clock. Outputs go to
+/var/lib/dw-sensor/out/NAME.* with a NAME.json manifest that lists the parts.
+
+Standard library only. License: GPL-3.0, Dire Wolf Security.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+VERSION = "0.1.0"
+
+# Every path can be moved with DW_SENSOR_ROOT, so the tests run without root.
+ROOT = os.environ.get("DW_SENSOR_ROOT", "")
+ETC = ROOT + "/etc/dw-sensor"
+STATE = ROOT + "/var/lib/dw-sensor"
+OUT = STATE + "/out"
+PCAP = STATE + "/pcap"
+EVE_DIR = ROOT + "/var/log/dw-sensor"
+EVE = EVE_DIR + "/eve.json"
+PIDFILE = ROOT + "/run/dw-suricata.pid"
+RULES_DIR = ETC + "/rules"
+SYS_NET = os.environ.get("DW_SENSOR_SYS_NET", "/sys/class/net")
+
+# ForgeRange gives each sensor card a MAC address that names its bridge:
+# 02:44:57:53 (local, "DWS") then the bridge number in two bytes.
+# vmbr1003 -> 02:44:57:53:03:eb -> card lab1003.
+MAC_PREFIX = "02:44:57:53:"
+
+KEEP_DAYS = 7               # captures and alerts kept this long
+OUT_KEEP_HOURS = 24          # outputs ForgeRange forgot to clean
+PART_BYTES = 14 * 1024 * 1024        # text part size, under the agent's 16 MiB read limit
+PCAP_PART_RAW = 10 * 1024 * 1024     # raw bytes per pcap part (base64 makes it ~13.4 MiB)
+
+NAME_OK = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+IFACE_OK = re.compile(r"^lab[0-9]{1,5}$")
+
+
+# ---------- small helpers ----------
+
+def fail(text: str) -> None:
+    print(json.dumps({"ok": False, "error": text}))
+    sys.exit(1)
+
+
+def read_text(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def eve_time(text: str) -> float | None:
+    """Suricata's time ("2026-12-21T14:00:00.123456+0000") as seconds since 1970."""
+    if not text:
+        return None
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%f%z").timestamp()
+    except ValueError:
+        return None
+
+
+def check_name(name: str) -> str:
+    if not NAME_OK.match(name or ""):
+        fail("--out must be letters, numbers, - and _ only")
+    return name
+
+
+def check_iface(iface: str) -> str:
+    if not IFACE_OK.match(iface or ""):
+        fail("--iface must look like lab1003")
+    return iface
+
+
+def write_parts(name: str, data: bytes, suffix: str, part_size: int) -> list[str]:
+    """Write data as NAME<suffix>.000, .001, ... and return the file names."""
+    os.makedirs(OUT, exist_ok=True)
+    names = []
+    for index, start in enumerate(range(0, max(len(data), 1), part_size)):
+        part = f"{name}{suffix}.{index:03d}"
+        with open(os.path.join(OUT, part), "wb") as handle:
+            handle.write(data[start:start + part_size])
+        names.append(part)
+    return names
+
+
+def write_manifest(name: str, manifest: dict) -> None:
+    os.makedirs(OUT, exist_ok=True)
+    manifest["dir"] = OUT
+    with open(os.path.join(OUT, name + ".json"), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle)
+    print(json.dumps(manifest))
+
+
+# ---------- setup (at boot) ----------
+
+def lab_name_for_mac(mac: str) -> str | None:
+    mac = mac.lower()
+    if not mac.startswith(MAC_PREFIX):
+        return None
+    hi, lo = mac[len(MAC_PREFIX):].split(":")
+    return f"lab{int(hi + lo, 16)}"
+
+
+def cards() -> list[tuple[str, str]]:
+    """(name, mac) of every network card except lo."""
+    found = []
+    for name in sorted(os.listdir(SYS_NET)):
+        if name == "lo":
+            continue
+        found.append((name, read_text(os.path.join(SYS_NET, name, "address"))))
+    return found
+
+
+def run_ip(*args: str) -> None:
+    subprocess.run(["ip", *args], check=True)
+
+
+def name_cards() -> list[str]:
+    """Rename each card to labNNNN from its MAC, bring it up with no address.
+    It never gets an address and IPv6 is off, so the sensor sends nothing."""
+    labs = []
+    for name, mac in cards():
+        wanted = lab_name_for_mac(mac)
+        if wanted is None:
+            continue
+        if name != wanted:
+            run_ip("link", "set", "dev", name, "down")
+            run_ip("link", "set", "dev", name, "name", wanted)
+        try:
+            with open(f"/proc/sys/net/ipv6/conf/{wanted}/disable_ipv6", "w") as handle:
+                handle.write("1")
+        except OSError:
+            pass                                   # no IPv6 in this kernel at all: even better
+        run_ip("link", "set", "dev", wanted, "arp", "off")
+        run_ip("link", "set", "dev", wanted, "up")
+        labs.append(wanted)
+    return labs
+
+
+def lab_cards() -> list[str]:
+    return [name for name, _ in cards() if IFACE_OK.match(name)]
+
+
+def suricata_config(interfaces: list[str]) -> str:
+    """Suricata's config: the template with one af-packet block per lab card."""
+    template = read_text(os.path.join(ETC, "suricata.yaml.in"))
+    if not template:
+        fail(f"{ETC}/suricata.yaml.in is missing")
+    blocks = []
+    for iface in interfaces:
+        number = int(iface[3:])
+        blocks.append(
+            f"  - interface: {iface}\n"
+            f"    cluster-id: {number % 65535}\n"
+            "    cluster-type: cluster_flow\n"
+            "    defrag: yes\n"
+            "    use-mmap: yes\n"
+        )
+    if not blocks:
+        # Suricata needs at least one card. With none, it listens on lo and sees nothing.
+        blocks.append("  - interface: lo\n    cluster-id: 1\n    cluster-type: cluster_flow\n")
+    text = template.replace("@AF_PACKET@", "".join(blocks).rstrip("\n"))
+    return text.replace("@EVE_DIR@", EVE_DIR).replace("@RULES_DIR@", RULES_DIR)
+
+
+def cmd_setup(args: argparse.Namespace) -> None:
+    labs = lab_cards() if args.config_only else name_cards()
+    os.makedirs(EVE_DIR, exist_ok=True)
+    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(RULES_DIR, exist_ok=True)
+    for iface in labs:
+        os.makedirs(os.path.join(PCAP, iface), exist_ok=True)
+    with open(os.path.join(ETC, "suricata.yaml"), "w", encoding="utf-8") as handle:
+        handle.write(suricata_config(labs))
+    with open(os.path.join(ETC, "interfaces"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(labs) + "\n")
+    print(json.dumps({"ok": True, "interfaces": labs}))
+
+
+# ---------- status ----------
+
+def suricata_running() -> bool:
+    pid = read_text(PIDFILE)
+    if not pid.isdigit():
+        return False
+    return os.path.exists(f"/proc/{pid}")
+
+
+def rule_count() -> int:
+    count = 0
+    for path in glob.glob(os.path.join(RULES_DIR, "*.rules")):
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            count += sum(1 for line in handle if line.startswith(("alert", "drop", "pass")))
+    return count
+
+
+def cmd_status(_args: argparse.Namespace) -> None:
+    interfaces = []
+    for iface in lab_cards():
+        stats = os.path.join(SYS_NET, iface, "statistics")
+        interfaces.append({
+            "name": iface,
+            "up": read_text(os.path.join(SYS_NET, iface, "operstate")) != "down",
+            "rx_packets": int(read_text(os.path.join(stats, "rx_packets")) or 0),
+            "rx_bytes": int(read_text(os.path.join(stats, "rx_bytes")) or 0),
+        })
+    disk = shutil.disk_usage(STATE if os.path.isdir(STATE) else "/")
+    print(json.dumps({
+        "ok": True,
+        "version": VERSION,
+        "now": time.time(),
+        "suricata": suricata_running(),
+        "rules": rule_count(),
+        "interfaces": interfaces,
+        "disk_free_mb": disk.free // (1024 * 1024),
+        "keep_days": KEEP_DAYS,
+    }))
+
+
+# ---------- events (flows and alerts) ----------
+
+def eve_files(since: float) -> list[str]:
+    """eve.json plus the rotated eve-<time it was closed>.json files that can
+    still hold lines from after `since`."""
+    files = []
+    for path in glob.glob(os.path.join(EVE_DIR, "eve-*.json")):
+        stamp = os.path.basename(path)[4:-5]
+        if stamp.isdigit() and int(stamp) >= since:
+            files.append(path)
+    files.sort()
+    if os.path.exists(EVE):
+        files.append(EVE)
+    return files
+
+
+def compact(event: dict) -> dict | None:
+    """Only the fields ForgeRange uses, with short names."""
+    kind = event.get("event_type")
+    base = {
+        "src": event.get("src_ip"), "sport": event.get("src_port"),
+        "dst": event.get("dest_ip"), "dport": event.get("dest_port"),
+        "proto": event.get("proto"),
+    }
+    if kind == "flow":
+        flow = event.get("flow") or {}
+        start = eve_time(flow.get("start", ""))
+        end = eve_time(flow.get("end", ""))
+        if start is None:
+            return None
+        return {"t": "flow", "start": start, "end": end if end is not None else start,
+                "app": event.get("app_proto"), "state": flow.get("state"),
+                "pkts_out": flow.get("pkts_toserver", 0), "pkts_back": flow.get("pkts_toclient", 0),
+                "bytes_out": flow.get("bytes_toserver", 0), "bytes_back": flow.get("bytes_toclient", 0),
+                **base}
+    if kind == "alert":
+        when = eve_time(event.get("timestamp", ""))
+        alert = event.get("alert") or {}
+        if when is None:
+            return None
+        return {"t": "alert", "ts": when, "sid": alert.get("signature_id"),
+                "sig": alert.get("signature"), "cat": alert.get("category"),
+                "sev": alert.get("severity"), **base}
+    return None
+
+
+def select_events(files: list[str], iface: str, since: float, until: float) -> list[dict]:
+    picked = []
+    for path in files:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if f'"{iface}"' not in line:      # quick skip before parsing
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue                       # a half-written last line
+                if event.get("in_iface") != iface:
+                    continue
+                item = compact(event)
+                if item is None:
+                    continue
+                when = item["start"] if item["t"] == "flow" else item["ts"]
+                if since <= when <= until:
+                    picked.append(item)
+    picked.sort(key=lambda item: item.get("start", item.get("ts", 0)))
+    return picked
+
+
+def cmd_events(args: argparse.Namespace) -> None:
+    iface = check_iface(args.iface)
+    name = check_name(args.out)
+    events = select_events(eve_files(args.since), iface, args.since, args.until)
+    text = "".join(json.dumps(item, separators=(",", ":")) + "\n" for item in events).encode()
+    parts = write_parts(name, text, ".jsonl", PART_BYTES)
+    write_manifest(name, {
+        "ok": True, "kind": "events", "iface": iface, "since": args.since, "until": args.until,
+        "events": len(events), "flows": sum(1 for e in events if e["t"] == "flow"),
+        "alerts": sum(1 for e in events if e["t"] == "alert"),
+        "rules": rule_count(), "parts": parts, "now": time.time(),
+    })
+
+
+# ---------- capture (packets) ----------
+
+def read_pcap_records(path: str):
+    """Yield (time, record bytes with its 16-byte header) from a classic pcap.
+    Stops quietly at a half-written last packet (tcpdump is still writing)."""
+    with open(path, "rb") as handle:
+        header = handle.read(24)
+        if len(header) < 24:
+            return
+        magic = header[:4]
+        if magic == b"\xd4\xc3\xb2\xa1":
+            endian, scale = "<", 1e-6
+        elif magic == b"\xa1\xb2\xc3\xd4":
+            endian, scale = ">", 1e-6
+        elif magic == b"\x4d\x3c\xb2\xa1":
+            endian, scale = "<", 1e-9
+        elif magic == b"\xa1\xb2\x3c\x4d":
+            endian, scale = ">", 1e-9
+        else:
+            return
+        yield None, header, scale
+        while True:
+            rec = handle.read(16)
+            if len(rec) < 16:
+                return
+            seconds, frac, captured, _ = struct.unpack(endian + "IIII", rec)
+            data = handle.read(captured)
+            if len(data) < captured:
+                return
+            yield seconds + frac * scale, rec + data, scale
+
+
+def capture_files(iface: str, since: float, until: float) -> list[str]:
+    """tcpdump starts a new file every 10 minutes, named by its start time."""
+    folder = os.path.join(PCAP, iface)
+    found = []
+    for path in glob.glob(os.path.join(folder, "*.pcap")):
+        stamp = os.path.basename(path)[:-5]
+        if stamp.isdigit():
+            found.append((int(stamp), path))
+    found.sort()
+    picked = []
+    for index, (start, path) in enumerate(found):
+        next_start = found[index + 1][0] if index + 1 < len(found) else float("inf")
+        if start <= until and next_start >= since:
+            picked.append(path)
+    return picked
+
+
+def cut_capture(files: list[str], since: float, until: float, max_bytes: int) -> tuple[bytes, int, bool]:
+    """One pcap with every packet in the window. Returns (bytes, packets, cut short)."""
+    out = bytearray()
+    packets = 0
+    truncated = False
+    header_scale = None
+    for path in files:
+        for when, record, scale in read_pcap_records(path):
+            if when is None:
+                if not out:
+                    out += record              # the first file's global header
+                    header_scale = scale
+                continue
+            if scale != header_scale or not since <= when <= until:
+                continue
+            if len(out) + len(record) > max_bytes:
+                truncated = True
+                break
+            out += record
+            packets += 1
+        if truncated:
+            break
+    return bytes(out), packets, truncated
+
+
+def cmd_capture(args: argparse.Namespace) -> None:
+    iface = check_iface(args.iface)
+    name = check_name(args.out)
+    data, packets, truncated = cut_capture(capture_files(iface, args.since, args.until),
+                                           args.since, args.until, args.max_mb * 1024 * 1024)
+    encoded = base64.b64encode(data)
+    # Part size is a multiple of 4, so each part decodes on its own too.
+    parts = write_parts(name, encoded, ".pcap.b64", (PCAP_PART_RAW * 4) // 3)
+    write_manifest(name, {
+        "ok": True, "kind": "capture", "iface": iface, "since": args.since, "until": args.until,
+        "packets": packets, "bytes": len(data), "truncated": truncated, "parts": parts,
+        "now": time.time(),
+    })
+
+
+# ---------- rotate and clean ----------
+
+def cmd_rotate(_args: argparse.Namespace) -> None:
+    """Close eve.json as eve-<now>.json and tell Suricata to start a new one."""
+    if os.path.exists(EVE) and os.path.getsize(EVE) > 0:
+        os.rename(EVE, os.path.join(EVE_DIR, f"eve-{int(time.time())}.json"))
+        pid = read_text(PIDFILE)
+        if pid.isdigit():
+            try:
+                os.kill(int(pid), signal.SIGHUP)   # Suricata reopens its log files
+            except ProcessLookupError:
+                pass
+    print(json.dumps({"ok": True}))
+
+
+def cmd_clean(args: argparse.Namespace) -> None:
+    removed = 0
+    if args.name:
+        name = check_name(args.name)
+        for path in glob.glob(os.path.join(OUT, name + ".*")):
+            os.remove(path)
+            removed += 1
+        print(json.dumps({"ok": True, "removed": removed}))
+        return
+    now = time.time()
+    old = now - KEEP_DAYS * 86400
+    for path in glob.glob(os.path.join(PCAP, "*", "*.pcap")) + glob.glob(os.path.join(EVE_DIR, "eve-*.json")):
+        if os.path.getmtime(path) < old:
+            os.remove(path)
+            removed += 1
+    for path in glob.glob(os.path.join(OUT, "*")):
+        if os.path.getmtime(path) < now - OUT_KEEP_HOURS * 3600:
+            os.remove(path)
+            removed += 1
+    # Disk nearly full: drop the oldest captures first, never the alerts.
+    while True:
+        disk = shutil.disk_usage(STATE)
+        if disk.free > disk.total * 0.15:
+            break
+        captures = sorted(glob.glob(os.path.join(PCAP, "*", "*.pcap")), key=os.path.getmtime)
+        if len(captures) <= 1:
+            break
+        os.remove(captures[0])
+        removed += 1
+    print(json.dumps({"ok": True, "removed": removed}))
+
+
+# ---------- main ----------
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="dw-sensor", description="Practice lab sensor helper.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    setup = sub.add_parser("setup", help="name the lab cards and write Suricata's config")
+    setup.add_argument("--config-only", action="store_true", help="do not rename cards (tests)")
+    setup.set_defaults(func=cmd_setup)
+
+    sub.add_parser("status", help="sensor health as JSON").set_defaults(func=cmd_status)
+
+    for command, func in (("events", cmd_events), ("capture", cmd_capture)):
+        part = sub.add_parser(command)
+        part.add_argument("--iface", required=True)
+        part.add_argument("--since", type=float, required=True)
+        part.add_argument("--until", type=float, required=True)
+        part.add_argument("--out", required=True)
+        if command == "capture":
+            part.add_argument("--max-mb", type=int, default=50)
+        part.set_defaults(func=func)
+
+    sub.add_parser("rotate").set_defaults(func=cmd_rotate)
+    clean = sub.add_parser("clean")
+    clean.add_argument("name", nargs="?")
+    clean.set_defaults(func=cmd_clean)
+
+    args = parser.parse_args()
+    if getattr(args, "until", 0) and args.until < args.since:
+        fail("--until is before --since")
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

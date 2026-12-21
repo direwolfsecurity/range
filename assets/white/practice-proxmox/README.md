@@ -14,6 +14,7 @@ The real addresses of the practice servers are in the private inventory, not her
 | 2 | `setup.sh`: pool, private bridges, ForgeRange's user, role and token | written, tested on a test machine only |
 | 3 | `build-templates.sh`: lab templates (Kali and an Ubuntu target) | written, tested on a test machine only |
 | 4 | Add the server in ForgeRange | when ForgeRange's Practice runtime is ready |
+| 5 | Optional: lab sensor (`build-templates.sh --only sensor`, then `sensor-host.sh` on each server) | written, tested on a Linux test box with pretend bridges (tests/netns-e2e.sh), not yet on Proxmox |
 
 ## What `setup.sh` makes
 
@@ -133,6 +134,66 @@ Clean up:
 qm stop 9101; qm stop 9102; qm destroy 9101; qm destroy 9102
 ```
 
+## Lab sensor (optional)
+
+The sensor records how each lab was played: the traffic between Kali and the targets, and the IDS alerts it set
+off. ForgeRange turns that into the student's **solve profile** after the lab (time to first packet, bytes,
+flows, ports, alerts) and a capture the student can download for Wireshark. It describes the solve; it never
+changes the score. Without a sensor, labs work exactly as before.
+
+How it fits together, on each practice server:
+
+| Piece | What it does |
+|---|---|
+| VM 9003 `practice-sensor` (template) | Ubuntu 24.04 + Suricata + tcpdump + `dw-sensor`, 2 GB, 2 cores, 32 GB disk, **no network cards** |
+| VM 8999 (made by ForgeRange) | A clone of it, with one card on every lab bridge. MAC `02:44:57:53:` + the bridge number names the card (`lab1003` sits on `vmbr1003`). The cards never get an address and IPv6 is off, so it never sends a packet into a lab. |
+| `direwolf-lab-mirror` (host service, `sensor-host.sh`) | Copies what each lab VM sends to the sensor's card on the same bridge (one `tc` rule per VM port). Every packet reaches the sensor once, and the bridge still switches normally. |
+| `dw-sensor` (in the VM) | Names the cards, writes Suricata's config, keeps captures 7 days, and cuts one lab's flows, alerts or capture by bridge and time when ForgeRange asks. ForgeRange runs it through the guest agent: no login, no network path. |
+
+Every lab uses the same 10.13.13.0/24 addresses, which is why the sensor keeps one card per bridge: the card
+says which lab a packet belongs to.
+
+### Build it
+
+The rules are Emerging Threats Open for Suricata 7 (`emerging.rules.tar.gz`). The range has no internet, so
+download it on a computer that has, and copy it to the server (for example with the web Shell's upload, or scp
+to `/root/`). Then, on ONE practice server:
+
+```
+bash build-templates.sh --only sensor --rules /root/emerging.rules.tar.gz          # test mode
+bash build-templates.sh --go --only sensor --rules /root/emerging.rules.tar.gz
+```
+
+ForgeRange copies the template to the other practice servers like the other templates. Then on EVERY practice
+server, once:
+
+```
+bash sensor-host.sh          # test mode
+bash sensor-host.sh --go
+```
+
+ForgeRange then makes VM 8999 on each server and starts it within a minute (check with `qm list`).
+
+**New rules:** rebuild the template with `--replace`, then delete VM 8999 on each server
+(`qm stop 8999; qm destroy 8999`). ForgeRange makes a new one from the new template within a minute.
+
+### Check it
+
+- `bash sensor-host.sh --check`: the service is active, and while a lab runs, its Kali and target ports show
+  `-> tap8999iN`.
+- `qm guest exec 8999 -- /usr/local/bin/dw-sensor status`: `"suricata": true`, `"rules"` is in the thousands,
+  and the running lab's card has a growing `rx_packets`.
+- Test without Proxmox, on any Linux box with Suricata and tcpdump: `sudo bash tests/netns-e2e.sh` (two pretend
+  labs with the same addresses; it checks each lab's traffic lands on its own card with no copies).
+  Unit tests: `python3 -m unittest discover -s tests -v`.
+
+### Notes
+
+- Captures and alerts are kept 7 days on the sensor, then deleted. When the disk is 85% full the oldest
+  captures go first.
+- A sensor clock can drift from ForgeRange's; ForgeRange reads the sensor's clock each time and corrects for it.
+- `virt-customize` needs a package source for Suricata and tcpdump, like the other templates.
+
 ## Undo
 
 In the Shell, as root (the pool must be empty first; remove any lab VMs and templates from it, for example
@@ -141,6 +202,7 @@ In the Shell, as root (the pool must be empty first; remove any lab VMs and temp
 ```
 pveum user delete forgerange@pve
 pveum role delete ForgeRangePractice
+bash sensor-host.sh --remove --go     # if the lab sensor was set up
 pveum pool delete practice
 for n in $(seq 1001 1020); do pvesh delete /nodes/$(hostname -s)/network/vmbr$n; done
 pvesh set /nodes/$(hostname -s)/network
