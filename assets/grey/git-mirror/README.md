@@ -10,7 +10,7 @@ internet for a `git pull` any more.
 | Box | The package mirror's Proxmox container (115), with a second network card |
 | Outside card | `eth1`, `10.10.35.10/24` on pve5's `vmbr0`, out through the UDM (`10.10.35.1`) |
 | Ports | 80 (HTTP), inside only |
-| Repos | `repos.txt`: public repos only (`direwolfsecurity/range`, `forgerange`, `labs`, `learn`) |
+| Repos | `repos.txt`: public repos only (`direwolfsecurity/range`, `forgerange`, `labs`, `learn`, `classcoin`) |
 
 ## How it works
 
@@ -105,7 +105,7 @@ A repo that is not in `repos.txt` gives `repository not found` on a box that ran
 `github.com` address goes to git.lab. Add it to `repos.txt`, or clone it with the full GitHub address on a box that
 did not run `setup.sh`.
 
-**Private repos** (classcoin, cyber-city, cityplanner ...) are not copied: that would need a GitHub token on the box.
+**Private repos** (cyber-city, cityplanner ...) are not copied: that would need a GitHub token on the box.
 Copy those to the range by hand (`scp`) if a box needs one.
 
 **CLOSED mode** (no internet at all): git.lab keeps handing out the last copy it pulled. `http://git.lab/` shows
