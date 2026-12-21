@@ -172,7 +172,7 @@ bash sensor-host.sh          # test mode
 bash sensor-host.sh --go
 ```
 
-ForgeRange then makes VM 8999 on each server and starts it (Admin > Proxmox shows the sensor's state).
+ForgeRange then makes VM 8999 on each server and starts it within a minute (check with `qm list`).
 
 **New rules:** rebuild the template with `--replace`, then delete VM 8999 on each server
 (`qm stop 8999; qm destroy 8999`). ForgeRange makes a new one from the new template within a minute.
