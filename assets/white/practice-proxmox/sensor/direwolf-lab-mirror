@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# direwolf-lab-mirror - copy every lab VM's traffic to the Practice sensor. Runs on the practice Proxmox server.
+#
+# The sensor VM (VM 8999 by default) has network card number i on lab bridge FIRST+i, so on the host its card on
+# vmbr1003 is tap8999i2. For every other port on that bridge (the lab's Kali and targets), this adds one tc rule:
+# "copy what this VM sends to the sensor's card". What a VM receives is what another VM sent, so every packet on
+# the bridge reaches the sensor exactly once, and the bridge still switches normally (no hub mode).
+#
+# Lab VMs come and go, so this checks every 2 seconds. A lab's first packets come minutes after it is cloned.
+#
+#   direwolf-lab-mirror          keep checking (the systemd service runs this)
+#   direwolf-lab-mirror --once   check once, then stop
+#   direwolf-lab-mirror --show   print which ports are copied to the sensor
+#   direwolf-lab-mirror --off    remove every rule this added
+#
+# Settings: /etc/default/direwolf-lab-mirror (SENSOR_VMID, FIRST, COUNT). License: GPL-3.0, Dire Wolf Security.
+
+set -uo pipefail
+
+SENSOR_VMID=8999
+FIRST=1001
+COUNT=20
+SYS_NET="${SYS_NET:-/sys/class/net}"
+CONF="${DIREWOLF_LAB_MIRROR_CONF:-/etc/default/direwolf-lab-mirror}"
+# shellcheck disable=SC1090
+[[ -r "$CONF" ]] && . "$CONF"
+# The tests pass a pretend sensor card name per bridge: SENSOR_PORT_<bridge number>.
+PREF=49   # our rules' priority number, so we only ever touch our own
+
+sensor_port() {   # $1 index i -> the sensor's card on bridge FIRST+i
+    local number=$((FIRST + $1)) override
+    override="SENSOR_PORT_${number}"
+    if [[ -n "${!override:-}" ]]; then echo "${!override}"; else echo "tap${SENSOR_VMID}i$1"; fi
+}
+
+has_our_rule() {   # $1 port, $2 sensor card
+    tc filter show dev "$1" ingress 2>/dev/null | grep -q "Mirror to device $2)"
+}
+
+add_rule() {   # $1 port, $2 sensor card
+    local port="$1" sensor="$2"
+    # Leave any other ingress setup alone (Proxmox uses one for rate limits); add ours next to it.
+    if ! tc qdisc show dev "$port" 2>/dev/null | grep -qE "qdisc (clsact|ingress) ffff:"; then
+        tc qdisc add dev "$port" clsact || return 1
+    fi
+    tc filter del dev "$port" ingress pref "$PREF" 2>/dev/null
+    # matchall = every packet. Older kernels without it get the same with u32 "match anything".
+    tc filter add dev "$port" ingress pref "$PREF" matchall action mirred egress mirror dev "$sensor" 2>/dev/null \
+        || tc filter add dev "$port" ingress pref "$PREF" protocol all u32 match u32 0 0 \
+               action mirred egress mirror dev "$sensor"
+}
+
+quiet_sensor_port() {   # the sensor gets everything by copy, so the bridge need not flood to it
+    bridge link set dev "$1" learning off flood off mcast_flood off bcast_flood off 2>/dev/null \
+        || bridge link set dev "$1" learning off flood off mcast_flood off 2>/dev/null
+}
+
+once() {
+    local i bridge sensor port
+    for ((i = 0; i < COUNT; i++)); do
+        bridge="vmbr$((FIRST + i))"
+        sensor="$(sensor_port "$i")"
+        [[ -d "$SYS_NET/$bridge/brif" && -e "$SYS_NET/$sensor" ]] || continue
+        quiet_sensor_port "$sensor"
+        for port in "$SYS_NET/$bridge/brif/"*; do
+            [[ -e "$port" ]] || continue
+            port="$(basename "$port")"
+            [[ "$port" == "$sensor" ]] && continue
+            has_our_rule "$port" "$sensor" && continue
+            if add_rule "$port" "$sensor"; then
+                echo "copying $port ($bridge) to $sensor"
+            else
+                echo "WARNING: could not copy $port ($bridge) to $sensor" >&2
+            fi
+        done
+    done
+}
+
+show() {
+    local i bridge sensor port
+    for ((i = 0; i < COUNT; i++)); do
+        bridge="vmbr$((FIRST + i))"
+        sensor="$(sensor_port "$i")"
+        [[ -d "$SYS_NET/$bridge/brif" ]] || continue
+        if [[ ! -e "$SYS_NET/$sensor" ]]; then echo "$bridge: no sensor card ($sensor)"; continue; fi
+        for port in "$SYS_NET/$bridge/brif/"*; do
+            [[ -e "$port" ]] || continue
+            port="$(basename "$port")"
+            [[ "$port" == "$sensor" ]] && continue
+            if has_our_rule "$port" "$sensor"; then echo "$bridge: $port -> $sensor"; else echo "$bridge: $port NOT copied"; fi
+        done
+    done
+}
+
+off() {
+    local i bridge port
+    for ((i = 0; i < COUNT; i++)); do
+        bridge="vmbr$((FIRST + i))"
+        [[ -d "$SYS_NET/$bridge/brif" ]] || continue
+        for port in "$SYS_NET/$bridge/brif/"*; do
+            [[ -e "$port" ]] || continue
+            tc filter del dev "$(basename "$port")" ingress pref "$PREF" 2>/dev/null && echo "removed $(basename "$port")"
+        done
+    done
+    return 0
+}
+
+case "${1:-}" in
+    --once) once ;;
+    --show) show ;;
+    --off)  off ;;
+    "")     while true; do once; sleep 2; done ;;
+    *)      sed -n '2,17p' "$0"; exit 1 ;;
+esac

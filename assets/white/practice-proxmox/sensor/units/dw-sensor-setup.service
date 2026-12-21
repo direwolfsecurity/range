@@ -1,0 +1,14 @@
+# Practice sensor: name the lab cards (from their MACs) and write Suricata's config.
+[Unit]
+Description=Practice lab sensor setup
+Before=dw-suricata.service
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/dw-sensor setup
+
+[Install]
+WantedBy=multi-user.target

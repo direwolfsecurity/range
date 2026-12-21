@@ -1,0 +1,8 @@
+# Practice sensor: start a new eve.json, then delete what is older than the keep time.
+[Unit]
+Description=Practice lab sensor hourly clean-up
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dw-sensor rotate
+ExecStart=/usr/local/bin/dw-sensor clean

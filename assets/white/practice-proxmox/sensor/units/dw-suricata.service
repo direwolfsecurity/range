@@ -1,0 +1,14 @@
+# Practice sensor: Suricata on every lab card. Flows + alerts to /var/log/dw-sensor/eve.json.
+[Unit]
+Description=Practice lab sensor (Suricata)
+After=dw-sensor-setup.service
+Requires=dw-sensor-setup.service
+
+[Service]
+ExecStart=/usr/bin/suricata -c /etc/dw-sensor/suricata.yaml --af-packet --pidfile /run/dw-suricata.pid
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

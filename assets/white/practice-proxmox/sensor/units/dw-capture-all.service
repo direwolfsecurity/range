@@ -1,0 +1,13 @@
+# Practice sensor: start one capture per lab card listed by dw-sensor setup.
+[Unit]
+Description=Practice lab captures on every lab card
+After=dw-sensor-setup.service
+Requires=dw-sensor-setup.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for i in $(cat /etc/dw-sensor/interfaces); do systemctl start "dw-capture@$i.service"; done'
+
+[Install]
+WantedBy=multi-user.target

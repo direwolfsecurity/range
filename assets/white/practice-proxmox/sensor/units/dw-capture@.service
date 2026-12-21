@@ -1,0 +1,14 @@
+# Practice sensor: rolling capture of one lab card (%i), a new file every 10 minutes.
+# Files are named by their start time; dw-sensor clean deletes them after 7 days.
+[Unit]
+Description=Practice lab capture on %i
+After=dw-sensor-setup.service
+Requires=dw-sensor-setup.service
+
+[Service]
+ExecStart=/usr/bin/tcpdump -i %i -n -s 0 -U -Z root -G 600 -w /var/lib/dw-sensor/pcap/%i/%%s.pcap
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
