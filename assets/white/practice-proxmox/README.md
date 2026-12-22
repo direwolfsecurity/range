@@ -179,6 +179,8 @@ ForgeRange then makes VM 8999 on each server and starts it within a minute (chec
 
 ### Check it
 
+- While the service runs, VM 8999 carries the Proxmox tag `dw-mirror`. ForgeRange reads it: a server without it gets
+  reports that say "this server is not copying lab traffic" instead of quiet zeros.
 - `bash sensor-host.sh --check`: the service is active, and while a lab runs, its Kali and target ports show
   `-> tap8999iN`.
 - `qm guest exec 8999 -- /usr/local/bin/dw-sensor status`: `"suricata": true`, `"rules"` is in the thousands,

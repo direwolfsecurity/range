@@ -26,6 +26,10 @@ CONF="${DIREWOLF_LAB_MIRROR_CONF:-/etc/default/direwolf-lab-mirror}"
 [[ -r "$CONF" ]] && . "$CONF"
 # The tests pass a pretend sensor card name per bridge: SENSOR_PORT_<bridge number>.
 PREF=49   # our rules' priority number, so we only ever touch our own
+# While this service runs, the sensor VM carries this tag. ForgeRange reads it through
+# the Proxmox API: no tag means nothing is copied, so a quiet report means "can't tell".
+TAG="dw-mirror"
+VM_CONF="${VM_CONF_DIR:-/etc/pve/qemu-server}/${SENSOR_VMID}.conf"
 
 sensor_port() {   # $1 index i -> the sensor's card on bridge FIRST+i
     local number=$((FIRST + $1)) override
@@ -55,8 +59,37 @@ quiet_sensor_port() {   # the sensor gets everything by copy, so the bridge need
         || bridge link set dev "$1" learning off flood off mcast_flood off 2>/dev/null
 }
 
+vm_tags() {   # the sensor VM's tags, one per line (none if it has no tags line)
+    sed -n 's/^tags: *//p' "$VM_CONF" 2>/dev/null | head -1 | tr ';, ' '\n\n\n' | sed '/^$/d'
+}
+
+set_tags() {   # $@ the tags to keep
+    local joined
+    joined="$(printf '%s;' "$@")"
+    qm set "$SENSOR_VMID" --tags "${joined%;}" >/dev/null 2>&1 \
+        || echo "WARNING: could not set the tags of VM $SENSOR_VMID" >&2
+}
+
+mark_sensor() {   # add our tag once the sensor VM exists (ForgeRange makes it)
+    [[ -f "$VM_CONF" ]] && command -v qm >/dev/null 2>&1 || return 0
+    vm_tags | grep -qx "$TAG" && return 0
+    local tags
+    mapfile -t tags < <(vm_tags)
+    set_tags "${tags[@]}" "$TAG" && echo "tagged VM $SENSOR_VMID $TAG"
+}
+
+unmark_sensor() {
+    [[ -f "$VM_CONF" ]] && command -v qm >/dev/null 2>&1 || return 0
+    vm_tags | grep -qx "$TAG" || return 0
+    local tags
+    mapfile -t tags < <(vm_tags | grep -vx "$TAG")
+    if (( ${#tags[@]} )); then set_tags "${tags[@]}"; else qm set "$SENSOR_VMID" --delete tags >/dev/null 2>&1; fi
+    echo "untagged VM $SENSOR_VMID"
+}
+
 once() {
     local i bridge sensor port
+    mark_sensor
     for ((i = 0; i < COUNT; i++)); do
         bridge="vmbr$((FIRST + i))"
         sensor="$(sensor_port "$i")"
@@ -102,6 +135,7 @@ off() {
             tc filter del dev "$(basename "$port")" ingress pref "$PREF" 2>/dev/null && echo "removed $(basename "$port")"
         done
     done
+    unmark_sensor
     return 0
 }
 
