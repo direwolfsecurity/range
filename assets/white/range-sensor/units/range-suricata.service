@@ -1,0 +1,14 @@
+# range sensor: Suricata on the SPAN card. Alerts and flows to /var/log/range-sensor/.
+[Unit]
+Description=Range sensor (Suricata)
+After=range-sensor-setup.service
+Requires=range-sensor-setup.service
+
+[Service]
+ExecStart=/usr/bin/suricata -c /etc/range-sensor/suricata.yaml --af-packet --pidfile /run/range-suricata.pid
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

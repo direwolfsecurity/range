@@ -21,6 +21,9 @@ Expected here:
 - Service checker (.60, proposed, `checker\`): scores every team's services in rounds at four levels (ping, handshake,
   health, integrity), Nagios-style plugins + JSON check files, API for ForgeRange, inside-check agent per team.
   Tested with fake servers only, not built on the range yet.
+- Range sensor (.70, `range-sensor\`): Suricata, traffic counts and a rolling capture on a SPAN copy of the core's
+  edge uplinks, with an API for ForgeRange's event timeline. Tested with real Suricata in network namespaces, not
+  built on the range yet.
 - Grey core check (`core-check\`): a status board run from the Kali desktop that checks every core grey asset from the outside.
 
 No asset list has been agreed yet.
