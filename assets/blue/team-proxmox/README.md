@@ -9,9 +9,9 @@ The real addresses (management IPs, which team has which server) are in the priv
 | Step | What | Status |
 |---|---|---|
 | 1 | Build the server | to write |
-| 2 | Student group and users | to write |
-| 3 | Lock down the server | to write |
-| 4 | Network: management + student VMs on one port | written (below) |
+| 2 | Student group and users | done by ForgeRange in step 3 |
+| 3 | Lock down the server | written (below) |
+| 4 | Network: the management port | written (below) |
 | ... | (more to come) | |
 
 ## 1. Build the server
@@ -21,13 +21,23 @@ To write: Proxmox VE install, hostname, address on the management network, updat
 
 ## 2. Student group and users
 
-To write: the `students` group (or one group per team), users, the role on `/vms` or a pool.
+ForgeRange does this as part of step 3: the `students` group, the roles, the `team` pool and one account
+for each player on the team.
 
 ## 3. Lock down the server
 
-To write.
+In ForgeRange, **Admin > Proxmox > Team servers**:
 
-## 4. Network: management + student VMs on one port
+1. **One login** (optional): students get in through ForgeRange, with no Proxmox password. If the server
+   doesn't trust the range certificate yet, the page gives you the command to run once as root.
+2. **Check permissions**: shows how the server differs from lockdown. It changes nothing.
+3. **Lock down**: lists every change, then makes them. It is safe to run again.
+
+Students get `vmbr1` only, the bridge behind their own firewall. They get nothing on `vmbr0`.
+A VM that is already on `vmbr0` stays there until you move its card to `vmbr1` with tag `10` (inside),
+`50` (DMZ) or `100` (outside the firewall).
+
+## 4. Network: the management port
 
 Needs Proxmox VE 8.0 or newer (that's when Proxmox started checking who may use which bridge and VLAN).
 Check with `pveversion`.
@@ -35,7 +45,8 @@ Check with `pveversion`.
 The server's card into the student switch carries two networks:
 
 - **Management** (10.10.35.x), VLAN 35, untagged (native on the switch port). The Proxmox host's own address. Students never get this.
-- **Student VMs** (10.12.12.x, internet), VLAN `15`, tagged. Every student VM goes here.
+- **VLAN `15`** (10.12.12.x), tagged. The firewalls are managed from this network. Student VMs used to go
+  here. They don't any more: it skips the team's firewall.
 
 The switch side is `network/devices/student-switch/`. Do the cutover in the order in its README.
 
@@ -47,49 +58,22 @@ Datacenter → the node → System → Network → `vmbr0` → Edit → tick **V
 
 The host's own address doesn't change. Check the web page still loads.
 
-### 4b. Students may only use the student VLAN
+### 4b. Students get nothing on vmbr0
 
-Proxmox treats each plain bridge as a "local network" and checks the `SDN.Use` permission on it:
+Proxmox treats each plain bridge as a "local network" and checks the `SDN.Use` permission on it.
+**Lock down** (step 3) takes away every student permission on `vmbr0`, tag 15 included, and gives them `vmbr1`.
 
-| Permission path | Lets the user |
-|---|---|
-| `/sdn/zones/localnetwork/vmbr0` (no propagate) | put a VM card on `vmbr0` with **no** tag. On our port that is the management network. |
-| `/sdn/zones/localnetwork/vmbr0` with propagate | any tag, or no tag. Too much. |
-| `/sdn/zones/localnetwork/vmbr0/15` | `vmbr0` with tag `15` only. **This is the one students get.** |
-
-In the Shell (as root), with your student group's name:
+To check one student by hand, in the Shell as root. With one login on, the account ends in `@forgerange`,
+otherwise in `@pve`. The first must show nothing, the second must show `SDN.Use`:
 
 ```
-pveum acl modify /sdn/zones/localnetwork/vmbr0/15 --groups students --roles PVESDNUser --propagate 0
-```
-
-Then make sure nothing else gives them more. List every permission:
-
-```
-pveum acl list
-```
-
-Remove any line that gives the student group a role containing `SDN.Use` on `/`, `/sdn`, `/sdn/zones`,
-`/sdn/zones/localnetwork` or `/sdn/zones/localnetwork/vmbr0` with propagate (for example `PVEAdmin` on `/`).
-Their VM roles on `/vms/...` or a pool stay.
-
-Check one student's real permissions on the bridge (should show nothing) and on the VLAN (should show `SDN.Use`):
-
-```
-pveum user permissions <student>@pve --path /sdn/zones/localnetwork/vmbr0
 pveum user permissions <student>@pve --path /sdn/zones/localnetwork/vmbr0/15
+pveum user permissions <student>@pve --path /sdn/zones/localnetwork/vmbr1
 ```
 
 ### 4c. Test it as a student
 
-Log in as a test student:
+1. Make a VM with its card on `vmbr1`, VLAN tag `10`. It saves.
+2. Change the card to `vmbr0`, with no tag and then with tag `15`. Saving must fail both times.
 
-1. Make a VM with its card on `vmbr0`, VLAN tag `15`. It saves. The VM gets a 10.12.12.x address
-   and reaches the internet.
-2. Change the card to no VLAN tag. Saving must fail with a permission error.
-3. Try tag 35 (management). Saving must fail.
-
-If 2 or 3 saves, a broader permission is still there (go back to `pveum acl list`).
-
-Tell students: **always set the VLAN tag** on a VM's network card. A permission error when saving a VM
-usually means the tag is empty.
+If 2 saves, run **Check permissions** again: a broader permission is still there.

@@ -26,7 +26,7 @@ These used to be left out of this repo. They are part of the range now.
 | VLAN | Network | On a Proxmox port | Who uses it |
 |---|---|---|---|
 | 35 | Proxmox management (10.10.35.0/24) | untagged (native) | the Proxmox host only (port security: 1 MAC) |
-| 15 | student network (10.12.12.0/24, internet) | tagged | student VMs, tag 15 set on the VM's network card |
+| 15 | student network (10.12.12.0/24, internet) | tagged | managing the team firewalls. Student VMs no longer go here (see below) |
 
 ## What broke, and the fix
 
@@ -37,8 +37,8 @@ the switch shut the whole port, management included.
 
 Three locks now keep student VMs off VLAN 35. Any one is enough; we use all three.
 
-1. **Proxmox permissions.** Students may only put a VM card on `vmbr0` with tag 15. No tag, or any other tag,
-   is refused when they save. (`assets/blue/team-proxmox/`, step 4.)
+1. **Proxmox permissions.** Students may not use `vmbr0` at all, with or without a tag. Their VMs go on
+   `vmbr1`, behind the team's own firewall (`assets/blue/team-proxmox/`, step 3).
 2. **The Proxmox bridge.** `vmbr0` is VLAN-aware and only lets VLAN 15 out tagged.
 3. **The switch.** Still 1 MAC on VLAN 35, but `violation restrict`: extra MACs are dropped and logged, and the
    port stays up.
@@ -53,9 +53,9 @@ can mistake a server's network card for a phone. Servers don't need power from t
    It only loosens what happens on a violation, so nothing goes down. Bring back err-disabled ports as the file says.
 2. **Each Proxmox server**, one at a time: make `vmbr0` VLAN-aware (`assets/blue/team-proxmox/`, step 4a).
    Management stays untagged, so the address doesn't move. Expect a blip of a second or two.
-3. **Move any student VM already on `vmbr0` with no tag to tag 15.** With a VLAN-aware bridge, an untagged VM is
-   on the management VLAN.
-4. **Student permissions** (step 4b), then the student test (step 4c).
+3. **Move any student VM already on `vmbr0` to `vmbr1`**, with tag 10, 50 or 100. With a VLAN-aware bridge, an
+   untagged VM on `vmbr0` is on the management VLAN.
+4. **Lock down** the server from ForgeRange (step 3), then the student test (step 4c).
 
 If the Proxmox host ever loses its network after a VM got on VLAN 35 first, free the slot on the switch:
 `clear port-security dynamic interface GigabitEthernet1/0/<N>`.
