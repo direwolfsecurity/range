@@ -3,8 +3,8 @@
 # Keep YOUR server's real card name, address and gateway. Only the three
 # bridge-vlan lines are new.
 #
-# On the switch port: management is untagged (native), student VMs are tagged.
-# VLAN 35 (management) is untagged on the switch port; VLAN 15 (students) is tagged.
+# On the switch port: VLAN 35 (management) is untagged (native), VLAN 15 is tagged.
+# Student VMs go on vmbr1, behind the team firewall, not on vmbr0.
 
 auto lo
 iface lo inet loopback
@@ -20,7 +20,7 @@ iface vmbr0 inet static
         bridge-fd 0
         # New: the bridge understands VLAN tags.
         bridge-vlan-aware yes
-        # New: only the student VLAN may leave this server tagged.
+        # New: only VLAN 15 may leave this server tagged.
         # (The host's own management address rides untagged.)
         bridge-vids 15
 
