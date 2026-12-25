@@ -1,0 +1,30 @@
+! CORE: copy the two edge uplinks to the range sensor (SPAN, "port mirroring").
+! Dire Wolf Security range  |  GPL-3.0
+!
+! Fa1/0/47 (EDGE-1, seats 101-115) and Fa1/0/48 (EDGE-2, seats 201-215) carry everything between
+! the team seats and the rest of the range: red, the service checker, grey. A SPAN session sends a
+! copy of both directions to one more port, where the range sensor's listen-only card is plugged in
+! (assets/white/range-sensor). Nothing on the range changes; the sensor never sends a packet.
+!
+! BEFORE PASTING:
+!  - Pick a FREE port for the sensor and put its name where it says <SPAN_PORT> (for example Fa1/0/40).
+!    That port stops being a normal switch port: whatever is plugged in only receives the copy.
+!    A gigabit port (Gi1/0/1-4, needs an SFP) is better: two busy 100 Mbit uplinks, both directions,
+!    can be more than one 100 Mbit port can carry, and the copy then drops packets (the range doesn't).
+!  - `show monitor` must show no session 1 already.
+!
+interface <SPAN_PORT>
+ description RANGE-SENSOR SPAN (listen only)
+ no shutdown
+exit
+monitor session 1 source interface Fa1/0/47 - 48 both
+monitor session 1 destination interface <SPAN_PORT>
+end
+!
+! Check:  show monitor session 1     (Source Ports Both: Fa1/0/47-48, Destination Ports: <SPAN_PORT>)
+!         On the sensor: sudo bash install.sh --check   ("sees traffic")
+! Then:   write memory
+!
+! ==== Undo ====
+! no monitor session 1
+! default interface <SPAN_PORT>

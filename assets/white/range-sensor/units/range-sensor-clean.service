@@ -1,0 +1,8 @@
+# range sensor: new log files every hour, then delete what is too old.
+[Unit]
+Description=Range sensor rotate and clean
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/range-sensor rotate
+ExecStart=/usr/local/bin/range-sensor clean

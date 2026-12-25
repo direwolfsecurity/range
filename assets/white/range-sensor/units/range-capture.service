@@ -1,0 +1,15 @@
+# range sensor: rolling capture of the SPAN card, a new file every 10 minutes, named by its start time.
+# range-sensor clean deletes them after PCAP_KEEP_DAYS, or sooner when the disk fills.
+[Unit]
+Description=Range sensor capture
+After=range-sensor-setup.service
+Requires=range-sensor-setup.service
+
+[Service]
+EnvironmentFile=/etc/range-sensor/range-sensor.conf
+ExecStart=/usr/bin/tcpdump -i ${CAPTURE_IF} -n -s 0 -U -Z root -G 600 -w /var/lib/range-sensor/pcap/%%s.pcap
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

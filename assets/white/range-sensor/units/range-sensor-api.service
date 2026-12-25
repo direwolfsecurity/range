@@ -1,0 +1,17 @@
+# range sensor: the HTTPS API for ForgeRange, and the per-minute traffic counter.
+[Unit]
+Description=Range sensor API
+After=range-suricata.service
+
+[Service]
+ExecStart=/usr/local/bin/range-sensor serve
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/range-sensor /var/log/range-sensor
+
+[Install]
+WantedBy=multi-user.target

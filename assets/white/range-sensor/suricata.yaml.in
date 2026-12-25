@@ -1,0 +1,85 @@
+%YAML 1.1
+---
+# Suricata config for the range sensor (the core's SPAN copy). range-sensor setup
+# fills in the capture card and writes /etc/range-sensor/suricata.yaml.
+# Alerts and flows go to two files: alerts are kept for weeks, flows are only
+# counted (per minute) and then thrown away.
+# License: GPL-3.0, Dire Wolf Security.
+vars:
+  address-groups:
+    HOME_NET: "[10.0.0.0/8,172.16.0.0/12,192.168.0.0/16]"
+    EXTERNAL_NET: "any"
+    HTTP_SERVERS: "$HOME_NET"
+    SMTP_SERVERS: "$HOME_NET"
+    SQL_SERVERS: "$HOME_NET"
+    DNS_SERVERS: "$HOME_NET"
+    TELNET_SERVERS: "$HOME_NET"
+    AIM_SERVERS: "$EXTERNAL_NET"
+    DC_SERVERS: "$HOME_NET"
+    DNP3_SERVER: "$HOME_NET"
+    DNP3_CLIENT: "$HOME_NET"
+    MODBUS_CLIENT: "$HOME_NET"
+    MODBUS_SERVER: "$HOME_NET"
+    ENIP_CLIENT: "$HOME_NET"
+    ENIP_SERVER: "$HOME_NET"
+  port-groups:
+    HTTP_PORTS: "80"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: 1521
+    SSH_PORTS: 22
+    DNP3_PORTS: 20000
+    MODBUS_PORTS: 502
+    FILE_DATA_PORTS: "[$HTTP_PORTS,110,143]"
+    FTP_PORTS: 21
+    GENEVE_PORTS: 6081
+    VXLAN_PORTS: 4789
+    TEREDO_PORTS: 3544
+default-log-dir: @LOG_DIR@
+default-rule-path: @RULES_DIR@
+rule-files:
+  - "*.rules"
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+stats:
+  enabled: no
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: alerts.json
+      types:
+        - alert:
+            payload: no
+            packet: no
+            metadata: no
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: flows.json
+      types:
+        - flow
+af-packet:
+  - interface: @CAPTURE_IF@
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+flow:
+  memcap: 256mb
+flow-timeouts:
+  default: {new: 30, established: 60, closed: 0, bypassed: 30, emergency-new: 10, emergency-established: 30, emergency-closed: 0, emergency-bypassed: 10}
+  tcp: {new: 30, established: 60, closed: 5, bypassed: 30, emergency-new: 10, emergency-established: 30, emergency-closed: 5, emergency-bypassed: 10}
+  udp: {new: 30, established: 60, bypassed: 30, emergency-new: 10, emergency-established: 30, emergency-bypassed: 10}
+  icmp: {new: 30, established: 30, bypassed: 30, emergency-new: 10, emergency-established: 15, emergency-bypassed: 10}
+detect:
+  profile: low
+  sgh-mpm-context: auto
+app-layer:
+  protocols:
+    http: {enabled: yes}
+    tls: {enabled: yes}
+    ssh: {enabled: yes}
+    dns: {tcp: {enabled: yes}, udp: {enabled: yes}}
+    ftp: {enabled: yes}
+    smb: {enabled: yes}
+    smtp: {enabled: yes}

@@ -1,0 +1,13 @@
+# range sensor: at boot, bring the SPAN card up with no address and write Suricata's config.
+[Unit]
+Description=Range sensor setup (SPAN card, Suricata config)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/range-sensor setup
+
+[Install]
+WantedBy=multi-user.target
