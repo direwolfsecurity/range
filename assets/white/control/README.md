@@ -1,7 +1,7 @@
-# Range control server (greyctl): one place to change the fake internet
+# Range control server (greyctl): one place to change the grey
 
 This builds the range control server on an Ubuntu Server 24.04 VM or container. No Docker.
-It changes the grey cell (the fake internet) from one place, in two ways that do exactly the same thing:
+It changes the grey (the range's own internet) from one place, in two ways that do exactly the same thing:
 
 - **By hand, while teaching:** the `greyctl` command.
 - **From ForgeRange, during an exercise:** an HTTPS API with a token. Every API call runs the same code as a `greyctl` command.
@@ -19,11 +19,11 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | Remove a team | `greyctl team del blue1` | The seat goes back to what `registry.csv` says. |
 | Add a domain | `greyctl domain add kestre1.lab --a 172.16.13.50` | A domain on the registrar that is not tied to a team, for example a look-alike for a phishing lab. |
 | Start an exercise | `greyctl exercise start ev7 --plan teams.csv` | Saves the snapshot `before-ev7`, then adds every team (and domain) in the plan. All or nothing: if one fails, it is all undone. |
-| End an exercise | `greyctl exercise end ev7` | The whole fake internet goes back to `before-ev7`. `--clear-only` removes just ev7's teams and domains. |
+| End an exercise | `greyctl exercise end ev7` | The whole grey goes back to `before-ev7`. `--clear-only` removes just ev7's teams and domains. |
 | Clear an exercise | `greyctl exercise clear ev7` | Every team and domain added with `--exercise ev7` is removed. |
 | MQTT broker | `greyctl mqtt mode secure`, `greyctl mqtt clear` | Switches mqtt.lab between open and secure, or makes it forget the city's retained messages. |
 | Package mirror | `greyctl mirror offline yes`, `greyctl mirror status` | CLOSED mode for mirror.lab: it stops asking the internet and hands out its copy at once. Snapshots and reset leave this alone (it is about the real red cable). |
-| Snapshot | `greyctl snapshot save before-lab4` | Saves the whole fake internet: teams, domains, and every domain on the registrar, students' own included. |
+| Snapshot | `greyctl snapshot save before-lab4` | Saves the whole grey: teams, domains, and every domain on the registrar, students' own included. |
 | Go back | `greyctl snapshot restore before-lab4` | Puts it all back the way it was. |
 | Reset to zero | `greyctl reset` | Restores the snapshot called `zero`: the clean core you saved once, right after building it. Also wipes the MQTT broker's retained messages. |
 | Look up | `greyctl lookup 192.168.103.5` | Changes nothing. Shows the owner GeoIP and whois give for that address. |
@@ -43,7 +43,7 @@ The `zero` snapshot is the clean core: the same grey and white addresses, the in
 greyctl snapshot save zero --note "clean core, 2026-12"
 ```
 
-At the end of an exercise, a semester or the school year, `greyctl reset` puts the fake internet back to that point.
+At the end of an exercise, a semester or the school year, `greyctl reset` puts the grey back to that point.
 Seats keep their 192.168 addresses. If you add a grey server later, save `zero` again with `--replace`.
 
 What a snapshot covers, and what it does not:
@@ -84,7 +84,7 @@ not the routing.
 | Item | Notes |
 |---|---|
 | Ubuntu Server 24.04 VM or container | 1 CPU, 512 MB RAM, 4 GB disk. A static address. |
-| Address | Planned: **172.16.12.40** on WHITECELL (VLAN 120). No name in the fake internet's DNS; ForgeRange uses the address. |
+| Address | Planned: **172.16.12.40** on WHITECELL (VLAN 120). No name in the grey's DNS; ForgeRange uses the address. |
 | The grey servers it controls | The registrar on root-a, GeoIP (`geoip-apply`), whois (`whois-apply`), reverse DNS (`dns-apply`) and, once it is built, the MQTT broker (`mqtt-apply`). |
 | Internet, for the first setup | For `git clone`, and `apt` if `openssh-client` or `ufw` are missing. See "DNS" below. |
 

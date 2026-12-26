@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh - Dire Wolf range whois server (whois.lab): the fake internet's address registry.
+# install.sh - Dire Wolf range whois server (whois.lab): the grey's address registry.
 # whois on port 43, RDAP and a lookup page on port 80, all from the range registry file.
 #
 # Usage (run from this folder, on Ubuntu 24.04, a VM or a Proxmox container):

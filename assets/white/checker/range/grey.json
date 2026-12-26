@@ -1,7 +1,7 @@
 {
   "cell": "grey",
   "name": "grey-cell",
-  "about": "The range's fake internet. Every service here is shown to students on the Range status strip (\"public\": true). Delete a line for a server you haven't built yet, in your copy: /etc/checker/range/grey.json.",
+  "about": "The grey, the range's own internet. Every service here is shown to students on the Range status strip (\"public\": true). Delete a line for a server you haven't built yet, in your copy: /etc/checker/range/grey.json.",
   "services": [
     {
       "id": "resolver",

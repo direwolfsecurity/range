@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""greyctl-api - the HTTPS API ForgeRange (and scripts) use to control the fake internet.
+"""greyctl-api - the HTTPS API ForgeRange (and scripts) use to control the grey.
 
 Every call does exactly what the same greyctl command does (it calls the same functions),
 so teaching by hand and running an exercise from ForgeRange change the range the same way.

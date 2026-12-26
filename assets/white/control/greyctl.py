@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""greyctl - control the range's fake internet (the grey cell) from one place.
+"""greyctl - control the grey (the range's own internet) from one place.
 
 The same commands work by hand (teaching) and from ForgeRange through the API (exercises),
 because greyctl-api.py calls the functions in this file.
@@ -9,7 +9,7 @@ What it changes:
     its own owner name, AS number, place on the map and domain. GeoIP, whois and DNS then
     all give the same answer for the team's addresses.
   * exercise DOMAINS: extra domains on the registrar (a look-alike phishing domain, say).
-  * SNAPSHOTS of the whole fake internet: teams, domains, and every domain on the registrar,
+  * SNAPSHOTS of the whole grey: teams, domains, and every domain on the registrar,
     students' own registrations included. Restore one and the internet is back to that moment.
   * RESET: restore the snapshot called "zero", the clean core you saved once after building it.
 
@@ -751,7 +751,7 @@ def exercise_list_items(conf):
 
 
 def exercise_end(conf, tag, restore=True):
-    """Ends an exercise. By default the whole fake internet goes back to before-TAG, so domains
+    """Ends an exercise. By default the whole grey goes back to before-TAG, so domains
     students registered during the exercise are gone too. restore=False only removes TAG's own
     teams and domains."""
     snap = before_name(tag)
@@ -813,7 +813,7 @@ def snapshot_save(conf, name, note="", replace=False):
 
 
 def snapshot_restore(conf, name, clear_retained=False):
-    """Puts the whole fake internet back the way it was when the snapshot was saved.
+    """Puts the whole grey back the way it was when the snapshot was saved.
     clear_retained (reset to zero) also wipes the MQTT broker's retained messages."""
     path = snapshot_path(conf, name)
     if not os.path.exists(path):
@@ -971,7 +971,7 @@ def print_report(lines):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="greyctl", description="Control the range's fake internet.",
+    parser = argparse.ArgumentParser(prog="greyctl", description="Control the grey.",
                                      epilog="See the top of greyctl.py or the README for examples.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
@@ -1157,7 +1157,7 @@ def run_command(conf, args):
             print("deleted snapshot %s" % args.name)
     elif args.cmd == "reset":
         if not args.yes:
-            print("This puts the whole fake internet back to the 'zero' snapshot:")
+            print("This puts the whole grey back to the 'zero' snapshot:")
             print("every exercise team, exercise domain and student registration made since is removed,")
             print("and the MQTT broker forgets the city's retained messages.")
             if input("Type reset to go on: ").strip() != "reset":

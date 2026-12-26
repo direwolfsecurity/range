@@ -11,7 +11,7 @@ The API itself is described in ../API.md; this file is just a thin, typed wrappe
                                        "org": "Kestrel Freight", "domain": "kestrel.lab",
                                        "a": "192.168.103.1"}],
                         mqtt={"mode": "secure", "anonymous_read": "no"})
-    grey.exercise_end("ev7")                        # the whole fake internet goes back to before ev7
+    grey.exercise_end("ev7")                        # the whole grey goes back to before ev7
 
 Never put the token in code or git. ForgeRange keeps it in its .env.
 

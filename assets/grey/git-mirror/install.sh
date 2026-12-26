@@ -106,7 +106,8 @@ REPO_FILE="$HERE/$REPO_LIST"
 [[ "$SERVER_NAME" =~ ^[a-z0-9.-]+$ ]] || die "SERVER_NAME must be a name like git.lab (got '$SERVER_NAME')."
 is_ipv4 "$SERVER_IP"    || die "SERVER_IP is not an IPv4 address: '$SERVER_IP'."
 is_ipv4 "$UPSTREAM_DNS" || die "UPSTREAM_DNS is not an IPv4 address: '$UPSTREAM_DNS'."
-is_ipv4 "$OUTSIDE_IP"   || die "OUTSIDE_IP is not an IPv4 address: '$OUTSIDE_IP'."
+# Empty OUTSIDE_IP = one network card: GitHub is reached the same way as everything else.
+[[ -z "$OUTSIDE_IP" ]] || is_ipv4 "$OUTSIDE_IP" || die "OUTSIDE_IP is not an IPv4 address: '$OUTSIDE_IP'."
 [[ "$GIT_DIR" == /* && "$GIT_DIR" != "/" && "$GIT_DIR" =~ ^[A-Za-z0-9/_.-]+$ ]] || die "GIT_DIR must be a plain full path (got '$GIT_DIR')."
 [[ "$SYNC_MINUTES" =~ ^[0-9]+$ && "$SYNC_MINUTES" -ge 5 ]] || die "SYNC_MINUTES must be a whole number, 5 or more."
 
@@ -142,20 +143,23 @@ fi
 FAILS=0
 check() {
     FAILS=0
-    say "Check: two network cards, no routing between them"
-    local routes
+    say "Check: network cards, no routing between them"
+    local routes net
     routes="$(ip -4 route)"
     if ip -4 -o addr show dev "$INSIDE_DEV" 2>/dev/null | grep -q " $SERVER_IP/"; then ok "$INSIDE_DEV has $SERVER_IP (inside, GREY)"
     else bad "$INSIDE_DEV does not have $SERVER_IP"; fi
-    if ip -4 -o addr show dev "$OUTSIDE_DEV" 2>/dev/null | grep -q " $OUTSIDE_IP/"; then ok "$OUTSIDE_DEV has $OUTSIDE_IP (outside)"
-    else bad "$OUTSIDE_DEV does not have $OUTSIDE_IP. Run proxmox/outside-nic.sh --go on pve5."; fi
-    if grep -q "^default via .* dev $OUTSIDE_DEV" <<<"$routes"; then ok "the internet is out $OUTSIDE_DEV"
-    else bad "no default route on $OUTSIDE_DEV"; fi
-    local net
-    for net in $INSIDE_ROUTES; do
-        if grep -q "^$net via .* dev $INSIDE_DEV" <<<"$routes"; then ok "range network $net is out $INSIDE_DEV"
-        else bad "no route for $net on $INSIDE_DEV (answers to range boxes would go out the wrong card)"; fi
-    done
+    if [[ -z "$OUTSIDE_IP" ]]; then
+        ok "one card (OUTSIDE_IP in git.conf is empty)"
+    else
+        if ip -4 -o addr show dev "$OUTSIDE_DEV" 2>/dev/null | grep -q " $OUTSIDE_IP/"; then ok "$OUTSIDE_DEV has $OUTSIDE_IP (outside)"
+        else bad "$OUTSIDE_DEV does not have $OUTSIDE_IP. Run proxmox/outside-nic.sh --go on pve5."; fi
+        if grep -q "^default via .* dev $OUTSIDE_DEV" <<<"$routes"; then ok "the internet is out $OUTSIDE_DEV"
+        else bad "no default route on $OUTSIDE_DEV"; fi
+        for net in $INSIDE_ROUTES; do
+            if grep -q "^$net via .* dev $INSIDE_DEV" <<<"$routes"; then ok "range network $net is out $INSIDE_DEV"
+            else bad "no route for $net on $INSIDE_DEV (answers to range boxes would go out the wrong card)"; fi
+        done
+    fi
     if [[ "$(cat /proc/sys/net/ipv4/ip_forward)" == "0" ]]; then ok "forwarding is off (ip_forward = 0)"
     else bad "forwarding is ON: this box would route between the cards"; fi
     if nft list table inet direwolf_git >/dev/null 2>&1; then ok "firewall loaded (outside: only answers come in; nothing is forwarded)"
@@ -233,10 +237,12 @@ fi
 (( GO )) || echo "TEST MODE: nothing will change. Add --go to do it."
 
 say "Settings"
-echo "   name: $SERVER_NAME  inside: $SERVER_IP ($INSIDE_DEV)  outside: $OUTSIDE_IP ($OUTSIDE_DEV)"
+outside="no card of its own"
+[[ -n "$OUTSIDE_IP" ]] && outside="$OUTSIDE_IP ($OUTSIDE_DEV)"
+echo "   name: $SERVER_NAME  inside: $SERVER_IP ($INSIDE_DEV)  outside: $outside"
 echo "   copies: $GIT_DIR, pulled every $SYNC_MINUTES min   real DNS for github.com: $UPSTREAM_DNS"
 echo "   repos (${#repos[@]}): ${repos[*]}"
-if ! ip -4 -o addr show dev "$OUTSIDE_DEV" 2>/dev/null | grep -q " $OUTSIDE_IP/"; then
+if [[ -n "$OUTSIDE_IP" ]] && ! ip -4 -o addr show dev "$OUTSIDE_DEV" 2>/dev/null | grep -q " $OUTSIDE_IP/"; then
     warn "$OUTSIDE_DEV does not have $OUTSIDE_IP yet. Run proxmox/outside-nic.sh --go on pve5 first."
 fi
 

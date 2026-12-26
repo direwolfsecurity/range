@@ -4,7 +4,7 @@ Everything that runs on the range lives here, sorted by the cell that owns it.
 
 | Folder | Cell | What goes here |
 |---|---|---|
-| `grey\` | Grey | The fake internet: DNS, time, certificates, maps, registry, mirrors. Neither team controls these. |
+| `grey\` | Grey | The range's own internet: DNS, time, certificates, maps, registry, mirrors. Neither team controls these. |
 | `blue\` | Blue | What students defend: pod domain controllers, workstations, DMZ web servers. |
 | `red\` | Red | Attack tooling: Kali builds, red team infrastructure, attack playbooks. |
 | `white\` | White | Scoring and exercise control: ForgeRange hooks, syslog, monitoring. Off-limits to both teams. |

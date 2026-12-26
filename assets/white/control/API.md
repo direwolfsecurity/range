@@ -51,7 +51,7 @@ Clients should ignore fields they do not know.
 |---|---|
 | Setup / start | `POST /v1/exercises/{tag}/start` with the teams (3 to 5), any extra domains, and the MQTT mode. It saves the snapshot `before-{tag}` first. If any part fails, everything is undone and the answer is an error: the range is never left half-started. |
 | During | `GET /v1/info`, `GET /v1/lookup?ip=`, `GET /v1/exercises`. Teams and domains can also be added one at a time (`POST /v1/teams`, `POST /v1/domains` with `"exercise": "{tag}"`). |
-| End | `POST /v1/exercises/{tag}/end`. The whole fake internet goes back to `before-{tag}`: the teams, the domains, student registrations made during the exercise, and the MQTT mode. `{"restore": false}` only removes the exercise's own teams and domains. |
+| End | `POST /v1/exercises/{tag}/end`. The whole grey goes back to `before-{tag}`: the teams, the domains, student registrations made during the exercise, and the MQTT mode. `{"restore": false}` only removes the exercise's own teams and domains. |
 | End of semester / year | `POST /v1/reset` (admin). Back to the clean core `zero`, and the MQTT broker's retained messages are wiped. Usually done by hand: `greyctl reset`. |
 
 Tags, team names and snapshot names: lower-case letters, digits and `-`, up to 32 characters

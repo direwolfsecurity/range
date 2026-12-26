@@ -1,6 +1,6 @@
 # Build the whole grey core with one command
 
-`build-core.sh` builds the grey core (the fake internet) and its control server on one Proxmox host, from nothing,
+`build-core.sh` builds the grey core (the range's own internet) and its control server on one Proxmox host, from nothing,
 in the right order. It makes the containers, copies each one its files, runs each asset's own install script,
 registers every name, connects greyctl, checks everything and saves the clean core as greyctl's `zero` snapshot.
 
@@ -18,10 +18,10 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | `push` | Copies each box's folders from the repo on the Proxmox host into the box (`/opt/direwolf/range`). No `git clone` in the boxes. |
 | `roots` | root-a, then root-b: `setup-root-dns.sh`, then the registrar. |
 | `resolver` | The range resolver (Unbound, our root hints, answers the range networks). |
-| `servers` | reverse DNS, ca, check, whois, geoip, mqtt, mirror, syslog, control: each one's `install.sh --go`. |
+| `servers` | reverse DNS, ca, check, whois, geoip, mqtt, mirror, syslog, control, checker: each one's `install.sh --go`. The extras go on right after their box: the range's own package repo and `git.lab` on mirror, `portal.lab` on check. |
 | `names` | Registers every name on the registrar on root-a (`ca.lab`, `check.lab`, `whois.lab`, `mirror.lab`, the `arpa` hand-off, the made-up ISPs, the real-world names check.lab answers, `maps.lab`, `time.lab` ...). |
 | `keys` | Adds greyctl's SSH key on root-a, rdns, whois, geoip and mqtt, locked to one command each. |
-| `tls` | Makes greyctl's HTTPS certificate on ca.lab and puts it on control. |
+| `tls` | Makes HTTPS certificates on ca.lab for greyctl and the service checker, and puts them on control and checker. |
 | `check` | Each box: DNS and its `install.sh --check`. Then `greyctl status` and `core-check` (run from control). |
 | `zero` | If every check passed and there is no `zero` yet: `greyctl snapshot save zero`. |
 
@@ -48,7 +48,8 @@ each grey server with a lock: it works only from the control server's address an
 - **Passwords shown once.** The CA's admin provisioner password (only when a new CA is made) and MQTT logins (only for
   new names) appear on the screen during the run. Put them in your password manager. The log files on the Proxmox host
   hide them. The registrar admin password is saved in `/root/registrar-admin.txt` on root-a.
-- **Tokens.** `greyctl token add kali read`, `greyctl token add forgerange exercise`. Shown once.
+- **Tokens.** `greyctl token add kali read`, `greyctl token add forgerange exercise`, and on the checker
+  `sudo checker token add forgerange control`. Shown once.
 - **Clients.** Trusting the new range root CA on Kali and Windows (`assets/grey/ca/` README step 4).
   A new CA means a new root: clients must trust it again.
 - **The physical gear**: the core switch, the edges and the 5G NTP Pi. The Pi is set up by hand from
@@ -127,7 +128,13 @@ It refuses a bridge that already has a network card in it (that is a trunk to a 
 To reach the boxes, use a VM or container on the same host on `vmbr1` VLAN 120 (WHITECELL), or the Proxmox console.
 
 New options for a different server: `--storage ID` puts every new disk on one storage (a new server has no
-`rangedata`), and `--skip mirror` leaves a box out (the mirror wants 200 GB).
+`rangedata`), and `--skip mirror` leaves a box out (the mirror wants 200 GB). `--skip git,portal,packages` leaves out
+an extra but keeps its box.
+
+`git.lab` works here with nothing to set up: when the mirror box has no second network card, it uses its one card.
+On the real range it has a card of its own (`assets/grey/git-mirror/`), and this script leaves that card alone.
+
+This is also how to test a change to the grey: build it on a spare server this way, next to the live one.
 
 ## Run by a program: `--unattended`
 
