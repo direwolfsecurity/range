@@ -331,6 +331,9 @@ step_preflight() {
     # standalone-gateway.sh makes it (and the gateways).
     if [[ -d "/sys/class/net/$BRIDGE/bridge" ]]; then
         ok "bridge $BRIDGE"
+    elif (( ! GO )); then
+        # A test run changes nothing, so on a new server the bridge is not there yet. Say so and go on.
+        warn "No bridge called $BRIDGE yet. The real build needs it: standalone-gateway.sh --go makes it on a server with no core switch"
     else
         die "This host has no bridge called $BRIDGE (BRIDGE in core.conf). On the range it is the trunk to the core switch.
          On a server with no core switch, run first:  bash standalone-gateway.sh --go"
