@@ -14,6 +14,11 @@
 #   --replace-zero     save greyctl's "zero" snapshot again even if it exists
 #   --no-zero          do not save the "zero" snapshot
 #   --storage ID       put every NEW container's disk on this storage (ignores the 8th BOXES field)
+#   --disks            show this server's drives and which one could hold the big disks, then stop
+#   --data-disk DEV    make the "rangedata" storage on this spare drive (like /dev/sdb), if this
+#                      server does not have it yet. Never the drive Proxmox runs from.
+#   --erase-disk SERIAL  needed as well when that drive is not empty: EVERYTHING ON IT IS ERASED.
+#                      SERIAL is the drive's serial number, as --disks shows it
 #   --skip BOX,BOX     leave these out (for example mirror on a small server). Also takes the
 #                      extras that live on a box: packages, git (on mirror), portal (on check)
 #   --unattended       no questions (for ForgeRange or a script): no tmux question, and the root
@@ -36,13 +41,16 @@ FROM=""
 REPLACE_ZERO=0
 NO_ZERO=0
 STORAGE_ALL=""
+SHOW_DISKS=0
+DATA_DISK=""
+ERASE_DISK=""
 SKIP=""
 UNATTENDED=0
 
 # The steps, in order. Each one is a function below called step_<name>.
 STEPS=(preflight create push roots resolver servers names keys tls check zero)
 
-usage() { sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -54,6 +62,9 @@ while [[ $# -gt 0 ]]; do
         --replace-zero) REPLACE_ZERO=1 ;;
         --no-zero)      NO_ZERO=1 ;;
         --storage)      STORAGE_ALL="${2:-}"; shift ;;
+        --disks)        SHOW_DISKS=1 ;;
+        --data-disk)    DATA_DISK="${2:-}"; shift ;;
+        --erase-disk)   ERASE_DISK="${2:-}"; shift ;;
         --skip)         SKIP="${2:-}"; shift ;;
         --unattended)   UNATTENDED=1 ;;
         --steps)        printf '%s\n' "${STEPS[@]}"; exit 0 ;;
@@ -75,6 +86,7 @@ die()  { printf '\n   \e[31mERROR\e[0m %s\n' "$*" >&2; exit 1; }
 [[ -f "$CONF" ]] || die "No settings file: $CONF"
 # shellcheck source=core.conf
 source "$CONF"
+DATA_STORAGE="${DATA_STORAGE:-rangedata}"
 REPO_DIR="${REPO_DIR:-$(cd "$HERE/.." && pwd)}"
 
 # ---------------------------------------------------------------------------
@@ -315,6 +327,162 @@ wait_for_box() {  # wait until box $1 runs and has its address
 }
 
 # ---------------------------------------------------------------------------
+# Drives: the big storage (DATA_STORAGE, "rangedata") on a spare drive
+# ---------------------------------------------------------------------------
+# A new Proxmox server has only the storage its installer made. The mirror's 200 GB disk goes on
+# rangedata, so on a new server this script can make it: a thin pool on a whole spare drive, with
+# Proxmox's own commands (the same as Disks > LVM-Thin > Create on its web page).
+# Nothing is erased unless the drive was named with --data-disk AND its serial with --erase-disk.
+
+disk_devices() {   # the whole drives of this server (no CD drives, USB card readers, zvols ...)
+    lsblk -dnpro NAME | grep -E '^/dev/(sd[a-z]+|vd[a-z]+|nvme[0-9]+n[0-9]+)$' || true
+}
+
+vm_using_disk() {   # the config of a VM that was given drive $1 itself, if any
+    local link conf names=("$1")
+    for link in /dev/disk/by-id/*; do
+        [[ -e "$link" && "$(readlink -f "$link")" == "$1" ]] && names+=("$link")
+    done
+    for conf in /etc/pve/qemu-server/*.conf; do
+        [[ -f "$conf" ]] || continue
+        for link in "${names[@]}"; do
+            if grep -qE -- "${link//./\\.}([,[:space:]]|\$)" "$conf"; then echo "$conf"; return 0; fi
+        done
+    done
+}
+
+# Look at drive $1. Sets:
+#   D_STATE   empty (nothing on it) | old (something on it, nothing uses it) | used (hands off)
+#   D_NOTE    what is on it, or why it is off limits
+#   D_BYTES, D_SERIAL (the /dev name when it has no serial number), D_MODEL
+disk_look() {
+    local dev="$1" kinds mounts formats marks way vm
+    D_BYTES="$(lsblk -bdnro SIZE "$dev" | tr -cd '0-9')"
+    D_SERIAL="$(lsblk -dno SERIAL "$dev" | tr -cd 'A-Za-z0-9._:-')"
+    D_SERIAL="${D_SERIAL:-$dev}"
+    D_MODEL="$(lsblk -dno MODEL "$dev" | tr -d '|' | sed 's/^ *//; s/ *$//')"
+    way="$(lsblk -dnro TRAN "$dev")"
+    kinds="$(lsblk -nro TYPE "$dev" | { grep -vxE 'disk|part' || true; } | sort -u | paste -sd' ')"
+    mounts="$(lsblk -nro MOUNTPOINTS "$dev" | { grep -v '^[[:space:]]*$' || true; } | paste -sd' ')"
+    formats="$(lsblk -nro FSTYPE "$dev" | { grep -v '^[[:space:]]*$' || true; } | sort -u | paste -sd' ')"
+    vm="$(vm_using_disk "$dev")"
+    D_STATE=used
+    if   [[ -n "$mounts" ]];  then D_NOTE="this server is using it (mounted)"
+    elif [[ -n "$kinds" ]];   then D_NOTE="this server is using it ($kinds)"
+    elif [[ -n "$vm" ]];      then D_NOTE="a VM uses this drive ($(basename "$vm" .conf))"
+    elif [[ "$formats" =~ LVM2_member|zfs_member|ceph_bluestore ]]; then
+        D_NOTE="it holds a storage pool ($formats)"
+    elif [[ ! "$way" =~ ^(sata|ata|sas|spi|nvme|virtio|)$ ]]; then
+        D_NOTE="not an internal drive ($way)"
+    else
+        # wipefs without --all only reads: it lists every label it knows (file systems, RAID, partitions).
+        marks="$(wipefs --noheadings --output TYPE "$dev" 2>/dev/null | sort -u | paste -sd' ')" \
+            || { D_NOTE="could not read what is on it"; return 0; }
+        if [[ -n "$marks$formats" || "$(lsblk -nro NAME "$dev" | wc -l)" -gt 1 ]]; then
+            D_STATE=old; D_NOTE="not empty: ${marks:-$formats}"
+            [[ "$marks $formats" == *raid_member* ]] && D_NOTE="$D_NOTE (part of an old RAID set)"
+        else
+            D_STATE=empty; D_NOTE="empty"
+        fi
+    fi
+    return 0
+}
+
+show_disks() {   # a table for a person, and "@@disk" lines for ForgeRange
+    local dev
+    printf '   %-14s %8s  %-22s %-24s %s\n' drive size serial model "what is on it"
+    for dev in $(disk_devices); do
+        disk_look "$dev"
+        printf '   %-14s %5s GB  %-22s %-24s %s\n' "$dev" "$(( D_BYTES / 1000000000 ))" "$D_SERIAL" "$D_MODEL" "$D_NOTE"
+        mark "disk $dev|$D_BYTES|$D_STATE|$D_SERIAL|$D_MODEL|$D_NOTE"
+    done
+}
+
+store_exists() { pvesm status --storage "$1" >/dev/null 2>&1; }
+
+check_data_disk() {   # is DATA_DISK safe to use, and at least $1 GB?
+    [[ $'\n'"$(disk_devices)"$'\n' == *$'\n'"$DATA_DISK"$'\n'* ]] \
+        || die "--data-disk: '$DATA_DISK' is not a whole drive of this server. See: bash build-core.sh --disks"
+    disk_look "$DATA_DISK"
+    [[ "$D_STATE" != used ]] || die "--data-disk: hands off $DATA_DISK: $D_NOTE. Pick another drive (--disks shows them)."
+    (( D_BYTES / 1024 / 1024 / 1024 > $1 )) || die "--data-disk: $DATA_DISK is too small. The build needs $1 GB on it."
+    [[ "$D_STATE" == empty || "$ERASE_DISK" == "$D_SERIAL" ]] \
+        || die "$DATA_DISK ($D_MODEL) is $D_NOTE. Nothing was changed.
+         If you need nothing on it, run again with:  --erase-disk $D_SERIAL"
+}
+
+# Every storage a NEW container will go on must exist on this host (Datacenter > Storage, the ID
+# column). Only DATA_STORAGE can be made by this script.
+MAKE_DATA=0
+DATA_GB=0
+check_storages() {
+    local name store status data_boxes=() total=0 dev spare=""
+    for name in "${NAMES[@]}"; do
+        wanted "$name" || continue
+        ct_exists "${ID[$name]}" && continue
+        store="${STORE[$name]}"
+        [[ "$store" == "$STORAGE" ]] && total=$(( total + DISK[$name] ))
+        store_exists "$store" && continue
+        [[ "$store" == "$DATA_STORAGE" ]] \
+            || die "$name: no storage called '$store' on this host. 'pvesm status' lists them. Fix it in core.conf."
+        data_boxes+=("$name"); DATA_GB=$(( DATA_GB + DISK[$name] ))
+    done
+    if (( ${#data_boxes[@]} == 0 )); then
+        [[ -z "$DATA_DISK" ]] || info "--data-disk is not needed: this server has the storages it needs. $DATA_DISK is left alone."
+        return 0
+    fi
+
+    say "This server has no storage called $DATA_STORAGE (for: ${data_boxes[*]}, $DATA_GB GB)"
+    show_disks
+    if [[ -n "$DATA_DISK" ]]; then
+        check_data_disk "$DATA_GB"
+        MAKE_DATA=1
+        ok "$DATA_STORAGE goes on $DATA_DISK ($D_MODEL, $D_NOTE)"
+        return 0
+    fi
+    for dev in $(disk_devices); do
+        disk_look "$dev"
+        [[ "$D_STATE" != used ]] && (( D_BYTES / 1024 / 1024 / 1024 > DATA_GB )) && spare="${spare:-$dev}"
+    done
+    if [[ -n "$spare" ]]; then
+        local how="Pick a spare drive for it: --data-disk $spare (or put every disk on one storage: --storage $STORAGE)"
+        (( GO )) && die "$how"
+        warn "$how. The real build stops here without that."
+        return 0
+    fi
+    # One drive only: use the installer's storage, if it has the room.
+    status="$(pvesm status --storage "$STORAGE" 2>/dev/null | awk 'NR > 1 {print int($6 / 1024 / 1024)}')"
+    (( ${status:-0} > total + DATA_GB )) \
+        || die "No spare drive, and $STORAGE has ${status:-0} GB free of the $(( total + DATA_GB )) GB this build needs.
+         Leave the big one out: --skip mirror"
+    for name in "${data_boxes[@]}"; do STORE[$name]="$STORAGE"; done
+    ok "no spare drive, so ${data_boxes[*]} goes on $STORAGE too ($status GB free)"
+}
+
+make_data_storage() {
+    (( MAKE_DATA )) || return 0
+    say "The $DATA_STORAGE storage on $DATA_DISK"
+    local node; node="$(hostname -s)"
+    if (( ! GO )); then
+        [[ "$D_STATE" == empty ]] || info "would ERASE $DATA_DISK ($D_MODEL, serial $D_SERIAL)"
+        info "would make a thin pool called $DATA_STORAGE on it and add it to Proxmox"
+        return 0
+    fi
+    check_data_disk "$DATA_GB"        # look once more, right before touching it
+    if [[ "$D_STATE" != empty ]]; then
+        info "erasing $DATA_DISK ($D_MODEL, serial $D_SERIAL)"
+        pvesh set "/nodes/$node/disks/wipedisk" --disk "$DATA_DISK"
+        udevadm settle || true
+        disk_look "$DATA_DISK"
+        [[ "$D_STATE" == empty ]] || die "$DATA_DISK is still $D_NOTE after erasing it. Wipe it by hand (Disks > Wipe Disk)."
+    fi
+    pvesh create "/nodes/$node/disks/lvmthin" --name "$DATA_STORAGE" --device "$DATA_DISK" --add_storage 1
+    grep -qw active <<< "$(pvesm status --storage "$DATA_STORAGE" 2>/dev/null)" \
+        || die "Proxmox did not make $DATA_STORAGE. The lines above say why."
+    ok "$DATA_STORAGE is ready on $DATA_DISK"
+}
+
+# ---------------------------------------------------------------------------
 # The steps
 # ---------------------------------------------------------------------------
 
@@ -365,15 +533,7 @@ step_preflight() {
         printf '   %-9s %-5s %-15s %-6s %s\n' "$name" "$id" "${IP[$name]}" "${NET[$name]}" "$where"
     done
 
-    # Every storage a NEW container will go on must exist on this host (Datacenter > Storage, the ID column).
-    local store
-    for name in "${NAMES[@]}"; do
-        wanted "$name" || continue
-        ct_exists "${ID[$name]}" && continue
-        store="${STORE[$name]}"
-        pvesm status --storage "$store" >/dev/null 2>&1 \
-            || die "$name: no storage called '$store' on this host. 'pvesm status' lists them. Fix it in core.conf."
-    done
+    check_storages
 }
 
 ensure_template() {
@@ -475,6 +635,7 @@ mark_assets() {
 
 step_create() {
     host_modules
+    make_data_storage
     say "Create the containers"
     local new=() name
     for name in "${NAMES[@]}"; do
@@ -921,6 +1082,19 @@ step_zero() {
 # ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
+if (( SHOW_DISKS )); then
+    [[ $EUID -eq 0 ]] || die "Run as root on the Proxmox host."
+    say "The drives of this server"
+    show_disks
+    if store_exists "$DATA_STORAGE"; then
+        info "$DATA_STORAGE is already there, so no drive is needed."
+        mark "data-storage $DATA_STORAGE yes"
+    else
+        mark "data-storage $DATA_STORAGE no"
+    fi
+    exit 0
+fi
+
 if (( CHECK_ONLY )); then
     GO=1
     CURRENT_STEP=check
