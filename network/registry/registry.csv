@@ -1,5 +1,5 @@
 network,org_handle,org,asn,as_name,country,region,region_name,city,postal,latitude,longitude,accuracy_km,time_zone,domain,use
-172.16.11.0/24,GIR,Grey Internet Registry,64512,GIR-INFRA,US,VA,Virginia,Ashburn,20147,39.0438,-77.4874,20,America/New_York,nic.lab,GREY: the fake internet's own servers (roots and registrar 11-12; connectivity check 30; MQTT 83)
+172.16.11.0/24,GIR,Grey Internet Registry,64512,GIR-INFRA,US,VA,Virginia,Ashburn,20147,39.0438,-77.4874,20,America/New_York,nic.lab,GREY: the grey's own servers (roots and registrar 11-12; connectivity check 30; MQTT 83)
 172.16.11.10/32,QUAD10,Quad Ten Public DNS,64513,QUAD10-DNS,US,CA,California,San Jose,95113,37.3382,-121.8863,5,America/Los_Angeles,dns.lab,GREY: the public resolver (the range's 8.8.8.8)
 172.16.11.20/32,RENC,Range Encrypt,64514,RENC-CA,US,CA,California,San Francisco,94103,37.7749,-122.4194,5,America/Los_Angeles,ca.lab,GREY: certificate authority (the range's Let's Encrypt)
 172.16.11.60/32,ORMF,Open Range Maps Foundation,64515,ORMF-MAPS,GB,ENG,England,London,EC1A,51.5072,-0.1276,5,Europe/London,maps.lab,GREY: map tile server

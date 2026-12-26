@@ -113,6 +113,9 @@ Copy those to the range by hand (`scp`) if a box needs one.
 
 ## Settings (`git.conf`)
 
+`OUTSIDE_IP=""` means one network card: the box reaches GitHub the same way as everything else. `core/build-core.sh`
+sets that on a grey whose mirror box has no second card, such as a test grey.
+
 | Setting | Default | What it is |
 |---|---|---|
 | `SERVER_NAME`, `SERVER_IP` | `git.lab`, `172.16.11.40` | The inside name and address (the mirror box). |

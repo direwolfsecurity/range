@@ -1,12 +1,12 @@
 # range
 
-Build a cyber range on Proxmox: a small fake internet, pods to defend, attackers and a scoring cell.
+Build a cyber range on Proxmox: a small internet of its own (the grey), pods to defend, attackers and a scoring cell.
 
 > **This repo is the build you deploy:** scripts, configs and guides. For a list of hardware, software and other resources worth knowing about, see [awesome-cyber-range](https://github.com/direwolfsecurity/awesome-cyber-range).
 
 | Folder | What |
 |---|---|
-| `assets/grey/` | The fake internet: root and public DNS, time (`grey/time/`, a GPS-fed Pi), certificate authority, whois, GeoIP, maps, mirrors |
+| `assets/grey/` | The grey, the range's own internet: root and public DNS, time (`grey/time/`, a GPS-fed Pi), certificate authority, whois, GeoIP, maps, mirrors |
 | `assets/blue/` | What students defend: domain controllers, workstations, DMZ web servers |
 | `assets/red/` | Attack tooling and red team infrastructure |
 | `assets/white/` | Scoring and exercise control (hooks for [ForgeRange](https://github.com/direwolfsecurity/forgerange)), syslog, monitoring |

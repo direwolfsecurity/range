@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh - the range control server (greyctl): one place to change the fake internet,
+# install.sh - the range control server (greyctl): one place to change the grey,
 # by hand (greyctl) or from ForgeRange (the API). Ubuntu 24.04, a VM or a Proxmox container.
 #
 #   sudo bash install.sh            test mode: shows what it would do, changes nothing

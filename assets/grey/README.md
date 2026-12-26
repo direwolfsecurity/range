@@ -1,6 +1,6 @@
 # Grey cell assets
 
-Grey assets are the fake internet. Neither team controls them; either team may use them.
+Grey assets are the range's own internet. Neither team controls them; either team may use them.
 They live on VLAN 110 (GREY, 172.16.11.0/24), mostly on pve-r05.
 
 This list was agreed on 2026-11-13. It is in rough build order. The Status column says what is built.
@@ -17,7 +17,7 @@ A student who looks up an IP then gets the same answer from all three.
 
 Exercise teams do not change that file. They go in an overlay that each generator lays over it (same columns).
 The range control server, `assets/white/control/` (`greyctl`, 172.16.12.40 on WHITECELL, planned), is the one place that
-changes the grey cell, by hand or from ForgeRange through its API. It also snapshots the whole fake internet and resets it
+changes the grey cell, by hand or from ForgeRange through its API. It also snapshots the whole grey and resets it
 to zero (the clean core) at the end of an exercise, a semester or a year.
 
 To put one asset on a VM, clone only its folder. See "Get one asset onto a VM" in the top `README.md`.
@@ -60,7 +60,7 @@ which of its steps is which, and has a bold **Now switch ... DNS to `172.16.11.1
 | When | DNS server | Why |
 |---|---|---|
 | Building: `git clone`, `apt`, downloads in `install.sh` | Real internet DNS (your network's own, or `1.1.1.1`) | The range resolver knows only range names. It can't find `github.com` or Ubuntu's package servers. |
-| As soon as the install step is done, and from then on | `172.16.11.10`, the range resolver | The box is part of the fake internet now, and must find `nic.lab`, `ca.lab` and the rest. |
+| As soon as the install step is done, and from then on | `172.16.11.10`, the range resolver | The box is part of the grey now, and must find `nic.lab`, `ca.lab` and the rest. |
 | Later, for a `git pull` | The range resolver: once `git.lab` is built and the box ran its `setup.sh`, pulls come from git.lab | `git-mirror\` |
 | Later, for a new package | The range resolver: mirror.lab hands out Ubuntu, Debian, Kali and Pi OS packages | `mirrors\` |
 

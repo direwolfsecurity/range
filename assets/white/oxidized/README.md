@@ -22,7 +22,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 The first card has the default route. The second card gets routes to the range only. **Never turn on IP forwarding
 on this server**: it must not become a path between the range and the building network.
 
-No `.lab` name on purpose. The fake internet's DNS is for things students may find; this server is not one of
+No `.lab` name on purpose. The grey's DNS is for things students may find; this server is not one of
 them. Use its address, like the range control server (`assets/white/control`).
 
 ## What it backs up

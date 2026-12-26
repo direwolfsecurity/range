@@ -14,7 +14,8 @@
 #   --replace-zero     save greyctl's "zero" snapshot again even if it exists
 #   --no-zero          do not save the "zero" snapshot
 #   --storage ID       put every NEW container's disk on this storage (ignores the 8th BOXES field)
-#   --skip BOX,BOX     leave these boxes out (for example mirror on a small server)
+#   --skip BOX,BOX     leave these out (for example mirror on a small server). Also takes the
+#                      extras that live on a box: packages, git (on mirror), portal (on check)
 #   --unattended       no questions (for ForgeRange or a script): no tmux question, and the root
 #                      password for new containers comes from the file in CORE_ROOT_PASSWORD_FILE
 #                      (read once, then deleted) or is not set at all
@@ -41,7 +42,7 @@ UNATTENDED=0
 # The steps, in order. Each one is a function below called step_<name>.
 STEPS=(preflight create push roots resolver servers names keys tls check zero)
 
-usage() { sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -80,7 +81,9 @@ REPO_DIR="${REPO_DIR:-$(cd "$HERE/.." && pwd)}"
 # The boxes: read the BOXES lines from core.conf into small tables.
 # ---------------------------------------------------------------------------
 # Every job this script knows. The order here is the build order.
-KNOWN=(root-a root-b resolver rdns ca check whois geoip mqtt mirror syslog control)
+KNOWN=(root-a root-b resolver rdns ca check whois geoip mqtt mirror syslog control checker)
+# The boxes with an install.sh (the root and resolver boxes have their own steps).
+SERVERS=(rdns ca check whois geoip mqtt mirror syslog control checker)
 
 declare -A ID IP NET CORES MEM DISK STORE
 NAMES=()
@@ -120,8 +123,39 @@ else
 fi
 wanted() { has "$1" && [[ -n "${WANT[$1]:-}" ]]; }
 
-# Each box's folders from the repo (paths inside REPO_DIR).
+# Extras: more services that live on a box of the list above. Each has its own folder and script,
+# and runs right after its box's install.sh. --skip leaves one out by name.
+#   packages = the range's own signed package repo (dw-register and friends) and register.lab
+#   git      = git.lab, read-only copies of the GitHub repos
+#   portal   = portal.lab, the students' start page
+extras_on() {   # $1 box name: its extras, in order
+    local extra list=""
+    case "$1" in
+        mirror) list="packages git" ;;
+        check)  list="portal" ;;
+    esac
+    for extra in $list; do
+        [[ ",$SKIP," == *",$extra,"* ]] || echo "$extra"
+    done
+}
+extra_dir() {   # the extra's folder in the repo
+    case "$1" in
+        packages) echo "assets/grey/mirrors" ;;
+        git)      echo "assets/grey/git-mirror" ;;
+        portal)   echo "assets/grey/portal" ;;
+    esac
+}
+extra_script() { if [[ "$1" == packages ]]; then echo repo.sh; else echo install.sh; fi; }
+
+# Each box's folders from the repo (paths inside REPO_DIR), with its extras' folders.
 folders_for() {
+    local extra
+    box_folders "$1"
+    for extra in $(extras_on "$1"); do
+        [[ "$extra" == packages ]] || extra_dir "$extra"     # packages is in the mirror's own folder
+    done
+}
+box_folders() {
     case "$1" in
         root-a|root-b|resolver) echo "assets/grey/root-dns" ;;
         rdns)    echo "assets/grey/reverse-dns network/registry" ;;
@@ -133,6 +167,7 @@ folders_for() {
         mirror)  echo "assets/grey/mirrors" ;;
         syslog)  echo "assets/white/syslog" ;;
         control) echo "assets/white/control network/registry assets/white/core-check" ;;
+        checker) echo "assets/white/checker assets/white/core-check" ;;
     esac
 }
 
@@ -148,6 +183,7 @@ asset_dir() {
         mirror)  echo "$DEST_DIR/assets/grey/mirrors" ;;
         syslog)  echo "$DEST_DIR/assets/white/syslog" ;;
         control) echo "$DEST_DIR/assets/white/control" ;;
+        checker) echo "$DEST_DIR/assets/white/checker" ;;
         *)       echo "$DEST_DIR/assets/grey/root-dns" ;;
     esac
 }
@@ -513,7 +549,7 @@ step_push() {
     local name
     for name in "${NAMES[@]}"; do
         wanted "$name" || continue
-        local folders; read -r -a folders <<< "$(folders_for "$name")"
+        local folders; read -r -a folders <<< "$(folders_for "$name" | tr '\n' ' ')"
         if (( ! GO )); then
             info "would copy to $name: ${folders[*]}"
             continue
@@ -600,16 +636,49 @@ set_control_targets() {
         _ "$(asset_dir control)" "${IP[control]}" "$t_reg" "$t_geo" "$t_who" "$t_dns" "$t_mqtt" "${CONTROL_FIREWALL:-auto}"
 }
 
+# git.lab wants a second network card of its own for the real internet, with an address on your
+# building's network (assets/grey/git-mirror/proxmox/outside-nic.sh). When the mirror box has none,
+# git.lab uses the box's one card: nothing to set up, and it can't take the live git.lab's address.
+set_git_cards() {
+    (( GO )) || { info "would let git.lab use one network card, unless the mirror box has a second one"; return; }
+    local config; config="$(pct config "${ID[mirror]}")" || die "could not read the mirror box's settings"
+    if grep -q '^net1:' <<<"$config"; then
+        info "git.lab: the mirror box has its own card for the internet (git.conf OUTSIDE_IP)"
+        return
+    fi
+    in_ct mirror sed -i 's|^OUTSIDE_IP=.*|OUTSIDE_IP=""|' "$DEST_DIR/$(extra_dir git)/git.conf"
+    info "git.lab: one network card. For a second one: assets/grey/git-mirror/README.md"
+}
+
+# Without a checker, the portal has no Range status strip.
+set_portal_checker() {
+    local url=""
+    (( GO )) || { info "would set CHECKER_URL in portal.conf from core.conf"; return; }
+    has checker && url="https://${IP[checker]}:8443"
+    in_ct check sed -i "s|^CHECKER_URL=.*|CHECKER_URL=\"$url\"|" "$DEST_DIR/$(extra_dir portal)/portal.conf"
+}
+
+install_extras() {   # $1 box name
+    local extra
+    for extra in $(extras_on "$1"); do
+        info "--- $1: $extra"
+        [[ "$extra" == git ]] && set_git_cards
+        [[ "$extra" == portal ]] && set_portal_checker
+        logged "$1" in_dir "$1" "$DEST_DIR/$(extra_dir "$extra")" bash "$(extra_script "$extra")" --go
+    done
+}
+
 step_servers() {
     say "The other servers: each one's install.sh --go"
     local name
-    for name in rdns ca check whois geoip mqtt mirror syslog control; do
+    for name in "${SERVERS[@]}"; do
         wanted "$name" || continue
         info "--- $name"
         internet_dns_on "$name"
         base_packages "$name"
         [[ "$name" == control ]] && set_control_targets
         logged "$name" in_dir "$name" "$(asset_dir "$name")" bash install.sh --go
+        install_extras "$name"
         internet_dns_off "$name"
     done
 }
@@ -627,12 +696,12 @@ register() {   # add-a NAME IP   or   add-ns NAME NS [NS-IP]
     if reg_cli "$@" >/dev/null 2>&1; then ok "$*"; else warn "the registrar refused: $* (try it by hand on root-a)"; NAME_FAILS=$((NAME_FAILS + 1)); fi
 }
 
-# Run the registrar lines an asset's  install.sh --registrar  prints. Only two shapes are taken:
+# Run the registrar lines an asset's  install.sh --registrar  (or repo.sh --registrar)  prints. Only two shapes are taken:
 # "cli.php add-a|add-ns ..." and "add-tld.sh add ...". Every word is checked before it is used.
-run_printed_registrar_lines() {   # $1 box name
-    local name="$1" out line words
-    if (( ! GO )); then info "would run what '$name: install.sh --registrar' prints, on root-a"; return; fi
-    out="$(in_dir "$name" "$(asset_dir "$name")" bash install.sh --registrar)" || die "$name: install.sh --registrar failed"
+run_printed_registrar_lines() {   # $1 box name, $2 folder in the box, $3 script (both optional)
+    local name="$1" dir="${2:-$(asset_dir "$1")}" script="${3:-install.sh}" out line words
+    if (( ! GO )); then info "would run what '$name: ${dir##*/}/$script --registrar' prints, on root-a"; return; fi
+    out="$(in_dir "$name" "$dir" bash "$script" --registrar)" || die "$name: ${dir##*/}/$script --registrar failed"
     while IFS= read -r line; do
         if [[ "$line" =~ cli\.php[[:space:]]+(add-a|add-ns)[[:space:]]+([A-Za-z0-9.[:space:]-]+)$ ]]; then
             read -r -a words <<< "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
@@ -652,9 +721,13 @@ NAME_FAILS=0
 step_names() {
     say "Names on the registrar (root-a)"
     has root-a || die "root-a is needed for names"
-    local name
+    local name extra
     for name in rdns check whois geoip mirror; do
-        wanted "$name" && run_printed_registrar_lines "$name"
+        wanted "$name" || continue
+        run_printed_registrar_lines "$name"
+        for extra in $(extras_on "$name"); do
+            run_printed_registrar_lines "$name" "$DEST_DIR/$(extra_dir "$extra")" "$(extra_script "$extra")"
+        done
     done
     wanted ca     && register add-a ca.lab "${IP[ca]}"
     wanted mqtt   && register add-a mqtt.lab "${IP[mqtt]}"
@@ -735,34 +808,46 @@ step_keys() {
     logged control in_ct control /usr/local/bin/greyctl status
 }
 
-# --- tls: a certificate for greyctl's API, from ca.lab ---
+# --- tls: certificates for greyctl's and the checker's APIs, from ca.lab ---
 
 step_tls() {
-    say "HTTPS certificate for greyctl's API (from ca.lab)"
-    if ! has control || ! has ca; then info "needs both control and ca in core.conf"; return; fi
-    if [[ -n "$ONLY" ]] && ! wanted control && ! wanted ca; then info "skipped"; return; fi
-    if (( ! GO )); then info "would issue $CONTROL_CERT_NAME on ca.lab and install it on control"; return; fi
-    if in_ct control test -s /etc/greyctl/tls/server.crt; then
-        ok "control already has a certificate (delete /etc/greyctl/tls/server.* in control to get a new one)"
+    say "HTTPS certificates for greyctl's and the checker's APIs (from ca.lab)"
+    api_cert control "$CONTROL_CERT_NAME" /etc/greyctl/tls greyctl greyctl-api
+    api_cert checker "${CHECKER_CERT_NAME:-checker.white.lab}" /etc/checker/tls checker checker
+    # The checker also needs the range CA itself, to test the teams' HTTPS sites.
+    if has ca && wanted checker; then
+        if (( ! GO )); then info "would put the range CA in /etc/checker/range-ca.crt on checker"; return; fi
+        in_ct checker curl -fsS --noproxy '*' --max-time 10 -o /etc/checker/range-ca.crt "http://${IP[ca]}/root_ca.crt" \
+            || warn "checker could not get the range CA from ca.lab (README step 4 of assets/white/checker)"
+    fi
+}
+
+api_cert() {   # $1 box, $2 name on the certificate, $3 its folder in the box, $4 the group that reads it, $5 the service
+    local name="$1" cert="$2" tls="$3" group="$4" service="$5"
+    if ! has "$name" || ! has ca; then info "$name: needs both $name and ca in core.conf"; return; fi
+    if [[ -n "$ONLY" ]] && ! wanted "$name" && ! wanted ca; then info "$name: skipped"; return; fi
+    if (( ! GO )); then info "would issue $cert on ca.lab and install it on $name"; return; fi
+    if in_ct "$name" test -s "$tls/server.crt"; then
+        ok "$name already has a certificate (delete $tls/server.* in $name to get a new one)"
         return
     fi
-    local dir="/root/direwolf-ca-issued/$CONTROL_CERT_NAME"
-    if ! in_ct ca test -s "$dir/$CONTROL_CERT_NAME.key"; then
-        logged ca in_dir ca "$(asset_dir ca)" bash install.sh --issue "$CONTROL_CERT_NAME" --san "${IP[control]}" --go
+    local dir="/root/direwolf-ca-issued/$cert"
+    if ! in_ct ca test -s "$dir/$cert.key"; then
+        logged ca in_dir ca "$(asset_dir ca)" bash install.sh --issue "$cert" --san "${IP[$name]}" --go
     fi
-    # ca -> this host (a root-only folder, deleted right after) -> control.
+    # ca -> this host (a root-only folder, deleted right after) -> the box.
     local ext
     for ext in crt key; do
-        pct pull "${ID[ca]}" "$dir/$CONTROL_CERT_NAME.$ext" "$WORK_DIR/server.$ext"
-        put_in_box control "$WORK_DIR/server.$ext" "/etc/greyctl/tls/server.$ext.tmp"
+        pct pull "${ID[ca]}" "$dir/$cert.$ext" "$WORK_DIR/server.$ext"
+        put_in_box "$name" "$WORK_DIR/server.$ext" "$tls/server.$ext.tmp"
         rm -f "$WORK_DIR/server.$ext"
-        in_ct control bash -c 'chown root:greyctl "$1.tmp" && chmod 640 "$1.tmp" && mv "$1.tmp" "$1"' _ "/etc/greyctl/tls/server.$ext"
+        in_ct "$name" bash -c 'chown "root:$2" "$1.tmp" && chmod 640 "$1.tmp" && mv "$1.tmp" "$1"' _ "$tls/server.$ext" "$group"
     done
     in_ct ca rm -rf "$dir"
-    in_ct control systemctl restart greyctl-api
+    in_ct "$name" systemctl restart "$service"
     local end
-    end="$(in_ct control openssl x509 -in /etc/greyctl/tls/server.crt -noout -enddate | cut -d= -f2)"
-    ok "greyctl's API uses HTTPS now. The certificate ends $end: put that date in your calendar."
+    end="$(in_ct "$name" openssl x509 -in "$tls/server.crt" -noout -enddate | cut -d= -f2)"
+    ok "$name's API uses HTTPS now. The certificate ends $end: put that date in your calendar."
 }
 
 # --- check ---
@@ -783,11 +868,18 @@ step_check() {
             CHECK_FAILS=$((CHECK_FAILS + 1))
         fi
     done
-    for name in rdns ca check whois geoip mqtt mirror syslog control; do
+    local extra
+    for name in "${SERVERS[@]}"; do
         wanted "$name" || continue
         LOGGED_SOFT=1
         logged "$name" in_dir "$name" "$(asset_dir "$name")" bash install.sh --check || {
             warn "$name: install.sh --check found a problem"; CHECK_FAILS=$((CHECK_FAILS + 1)); }
+        for extra in $(extras_on "$name"); do
+            # The portal asks the checker once a minute. Ask now: the checker may have just started.
+            [[ "$extra" == portal ]] && has checker && { in_ct check systemctl start direwolf-portal-status.service || true; }
+            logged "$name" in_dir "$name" "$DEST_DIR/$(extra_dir "$extra")" bash "$(extra_script "$extra")" --check || {
+                warn "$name: $extra has a problem"; CHECK_FAILS=$((CHECK_FAILS + 1)); }
+        done
         LOGGED_SOFT=0
     done
     if has control; then

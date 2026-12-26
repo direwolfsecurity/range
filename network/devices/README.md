@@ -37,7 +37,7 @@ Every shared network's gateway is `.254` on the core.
 
 | VLAN | Name | Network | Gateway | What lives there |
 |---|---|---|---|---|
-| 110 | GREY | 172.16.11.0/24 | CORE .254 | The fake internet: DNS .10, NTP .123, MQTT .83 (planned) |
+| 110 | GREY | 172.16.11.0/24 | CORE .254 | The range's own internet: DNS .10, NTP .123, MQTT .83 (planned) |
 | 120 | WHITECELL | 172.16.12.0/24 | CORE .254 | Scoring .20, syslog .30. Guarded by `WHITE-PROTECT`. |
 | 130 | REDCELL | 172.16.13.0/24 | CORE .254 | Attackers |
 | 310 | TRANSIT-1 | 192.168.31.0/24 | CORE .254, EDGE-1 .1 | Core to EDGE-1 |
