@@ -127,8 +127,24 @@ bash standalone-gateway.sh --remove --go   # take the gateway away again (the co
 It refuses a bridge that already has a network card in it (that is a trunk to a real switch, like pve5's).
 To reach the boxes, use a VM or container on the same host on `vmbr1` VLAN 120 (WHITECELL), or the Proxmox console.
 
-New options for a different server: `--storage ID` puts every new disk on one storage (a new server has no
-`rangedata`), and `--skip mirror` leaves a box out (the mirror wants 200 GB). `--skip git,portal,packages` leaves out
+### The big drive (`rangedata`)
+
+The mirror's 200 GB disk goes on a storage called `rangedata`. A new Proxmox server doesn't have it, so the script can
+make it on a spare drive:
+
+```bash
+bash build-core.sh --disks                                          # the drives, and what is on each one
+bash build-core.sh --data-disk /dev/sdb                             # test mode, with that drive
+bash build-core.sh --go --data-disk /dev/sdb --erase-disk SERIAL    # when the drive is not empty: ERASES IT
+```
+
+- It never picks a drive by itself, and it never erases one unless you give that drive's serial number.
+- It refuses the drive Proxmox runs from, a drive with a storage pool on it (LVM, ZFS, Ceph), a drive a VM uses, and
+  USB or network drives.
+- With no spare drive, the mirror goes on `STORAGE` (`local-lvm`) if there is enough free space.
+- If `rangedata` is already there, the script uses it and leaves the drives alone.
+
+New options for a different server: `--storage ID` puts every new disk on one storage, and `--skip mirror` leaves a box out (the mirror wants 200 GB). `--skip git,portal,packages` leaves out
 an extra but keeps its box.
 
 `git.lab` works here with nothing to set up: when the mirror box has no second network card, it uses its one card.
