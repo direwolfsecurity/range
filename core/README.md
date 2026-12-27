@@ -19,7 +19,7 @@ License: CC BY-SA 4.0 for this guide, GPL-3.0 for the scripts. Dire Wolf Securit
 | `roots` | root-a, then root-b: `setup-root-dns.sh`, then the registrar. |
 | `resolver` | The range resolver (Unbound, our root hints, answers the range networks). |
 | `servers` | reverse DNS, ca, check, whois, geoip, mqtt, mirror, syslog, control, checker: each one's `install.sh --go`. The extras go on right after their box: the range's own package repo and `git.lab` on mirror, `portal.lab` on check. |
-| `names` | Registers every name on the registrar on root-a (`ca.lab`, `check.lab`, `whois.lab`, `mirror.lab`, the `arpa` hand-off, the made-up ISPs, the real-world names check.lab answers, `maps.lab`, `time.lab` ...). |
+| `names` | Registers every name on the registrar on root-a (`ca.lab`, `check.lab`, `whois.lab`, `mirror.lab`, the `arpa` hand-off, the made-up ISPs, the real-world names check.lab answers, `maps.lab`, `time.lab` ...). Then it restarts the resolver, so it forgets answers from before the names existed. |
 | `keys` | Adds greyctl's SSH key on root-a, rdns, whois, geoip and mqtt, locked to one command each. |
 | `tls` | Makes HTTPS certificates on ca.lab for greyctl and the service checker, and puts them on control and checker. |
 | `check` | Each box: DNS and its `install.sh --check`. Then `greyctl status` and `core-check` (run from control). |
