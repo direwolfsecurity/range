@@ -898,6 +898,41 @@ run_printed_registrar_lines() {   # $1 box name, $2 folder in the box, $3 script
     done <<< "$out"
 }
 
+# Runs on root-a: print the registrar's zones (and the root zone) that root-b has an old copy of.
+ZONES_BEHIND='
+serial() { dig +short +norec +time=2 +tries=1 @"$1" "$2" SOA 2>/dev/null | awk "NR == 1 {print \$3}"; }
+for zone in . $(sed -n "s/^zone \"\([a-z0-9-]*\)\" .*/\1/p" /etc/bind/named.conf.registrar 2>/dev/null); do
+    [[ "$(serial "$1" "$zone")" == "$(serial "$2" "$zone")" ]] || echo "$zone"
+done'
+
+# While the boxes install, they look names up that are not registered yet. The resolver remembers
+# those early answers ("no such name", or the wrong address) for up to an hour, and the checks
+# would then see old answers. So: wait until root-b has the new names too, then restart the
+# resolver, which makes it forget. A restart takes a second and changes no settings.
+forget_old_answers() {
+    has resolver || return 0
+    if (( ! GO )); then info "would wait for root-b to get the names, then make the resolver forget old answers"; return; fi
+    if has root-a && has root-b; then
+        local try behind="" zone
+        for try in 1 2 3 4 5 6; do
+            behind="$(in_ct root-a bash -c "$ZONES_BEHIND" _ "${IP[root-a]}" "${IP[root-b]}")" || behind=""
+            [[ -n "$behind" ]] || break
+            for zone in $behind; do in_ct root-b rndc retransfer "$zone" >/dev/null 2>&1 || true; done
+            sleep 3
+        done
+        [[ -z "$behind" ]] || warn "root-b still has old copies of: ${behind//$'\n'/ }"
+    fi
+    if in_ct resolver bash -c '
+        for unit in unbound named; do
+            if systemctl is-active --quiet "$unit"; then systemctl restart "$unit"; exit; fi
+        done
+        exit 1'; then
+        ok "the resolver forgot its old answers"
+    else
+        warn "could not restart the resolver. Old answers can stay for up to an hour."
+    fi
+}
+
 NAME_FAILS=0
 step_names() {
     say "Names on the registrar (root-a)"
@@ -925,6 +960,7 @@ step_names() {
     fi
     logged root-a in_ct root-a registrar-apply
     (( NAME_FAILS == 0 )) || warn "$NAME_FAILS name(s) failed. See above."
+    forget_old_answers    # the tls step asks the resolver for these names
 }
 
 # --- keys: greyctl's key on each grey server, locked to one command ---
@@ -1037,6 +1073,7 @@ CHECK_FAILS=0
 step_check() {
     say "Checks"
     local name dns want
+    (( CHECK_ONLY )) || forget_old_answers    # --check only looks
     if (( ! GO )); then info "would run each box's install.sh --check, greyctl status and core-check"; return; fi
     for name in "${NAMES[@]}"; do
         wanted "$name" || continue
