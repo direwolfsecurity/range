@@ -741,13 +741,30 @@ step_push() {
     done
 }
 
+# Runs inside a new box: the package lists, then the first packages. A download that fails now and
+# then must not stop a build of 13 boxes, so it tries four times.
+# Error-Mode=any: without it, "apt-get update" says all is well when a list did not download. The
+# box then keeps the old list of its template, which names packages Ubuntu has removed (404).
+FIRST_PACKAGES='
+printf "// written by build-core.sh\nAcquire::Retries \"5\";\n" > /etc/apt/apt.conf.d/80-range-retries
+fresh=""
+for try in 1 2 3 4; do
+    apt-get -q -o APT::Update::Error-Mode=any $fresh update && apt-get install -y -q sudo curl ca-certificates tar && exit 0
+    [ "$try" = 4 ] && break
+    echo "Try $try did not work. Waiting 20 seconds, then trying again."
+    sleep 20
+    fresh="-o Acquire::http::No-Cache=true"    # do not take a stale copy from a web cache on the way
+done
+echo "The packages could not be downloaded. Can this server reach http://archive.ubuntu.com ?"
+exit 100'
+
 # The packages every box needs before its own install script runs.
 base_packages() {
     local name="$1"
     if (( GO )) && in_ct "$name" bash -c 'command -v sudo && command -v tar && command -v curl' >/dev/null 2>&1; then
         return 0
     fi
-    logged "$name" in_ct "$name" bash -c 'apt-get update -q && apt-get install -y -q sudo curl ca-certificates tar'
+    logged "$name" in_ct "$name" bash -c "$FIRST_PACKAGES"
 }
 
 step_roots() {
