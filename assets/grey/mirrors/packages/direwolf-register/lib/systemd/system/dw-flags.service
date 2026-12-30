@@ -1,0 +1,15 @@
+[Unit]
+Description=Dire Wolf event flags, the backup way (fetches this server's flags from ForgeRange)
+Documentation=https://github.com/direwolfsecurity/range
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/direwolf/box-key.json
+
+[Service]
+ExecStart=/usr/sbin/dw-flags
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

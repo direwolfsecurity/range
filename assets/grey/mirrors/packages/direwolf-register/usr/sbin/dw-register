@@ -18,7 +18,14 @@
 # services this box listens on (found with "ss", plus any --service you add).
 # What it keeps: the team name and the team's marker in /etc/direwolf/. The
 # marker is not a secret: range packages plant it so the service checker can
-# see it. No password, token or key is stored on this box.
+# see it.
+#
+# A team's server also gets a key of its own in /etc/direwolf/box-key.json. Only
+# root can read it, and it is only good for this box's event flags: dw-flags uses
+# it to fetch them when your team's Proxmox server can't write them. The key comes
+# over HTTPS. If this box doesn't trust the range's certificate yet, dw-register
+# fetches the range root and uses it for ForgeRange only. Running dw-register
+# again gives you a new key, and the old one stops working.
 #
 # The server it talks to is SERVER in /etc/direwolf/register.conf.
 #
@@ -27,10 +34,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import urllib.error
@@ -38,6 +47,8 @@ import urllib.request
 
 CONF = "/etc/direwolf/register.conf"
 STATE_DIR = "/etc/direwolf"
+KEY_FILE = STATE_DIR + "/box-key.json"
+ROOT_FILE = STATE_DIR + "/range-root.crt"
 PACKAGE = "direwolf-register"
 VERSION = "@VERSION@"
 
@@ -235,6 +246,82 @@ def save(answer: dict) -> None:
         os.chmod(path, 0o644)
 
 
+# ---- this box's own flag key ----
+
+def ask_for_key(url: str, box: dict, old: str, ca: str) -> str:
+    headers = {"Content-Type": "application/json"}
+    if old:
+        headers["Authorization"] = "Bearer " + old
+    body = json.dumps({"machine_id": box["machine_id"], "hostname": box["hostname"]}).encode()
+    context = ssl.create_default_context()
+    if ca:
+        context.load_verify_locations(ca)
+    request = urllib.request.Request(url + "/api/box-key", data=body, headers=headers)
+    with urllib.request.urlopen(request, timeout=20, context=context) as answer:
+        return json.load(answer)["token"]
+
+
+def not_trusted(err: Exception) -> bool:
+    return isinstance(getattr(err, "reason", None), ssl.SSLCertVerificationError)
+
+
+def fetch_root(server: str) -> str:
+    """The range root, from ForgeRange's own page. Returns its SHA-256 fingerprint, written as on the /trust/ page."""
+    with urllib.request.urlopen(server.rstrip("/") + "/trust/root_ca.crt", timeout=20) as answer:
+        pem = answer.read(20000).decode()
+    der = ssl.PEM_cert_to_DER_cert(pem.strip())
+    with open(ROOT_FILE, "w") as f:
+        f.write(ssl.DER_cert_to_PEM_cert(der))
+    os.chmod(ROOT_FILE, 0o644)
+    return hashlib.sha256(der).hexdigest()
+
+
+def get_key(server: str, box: dict) -> str:
+    """Get this box's flag key and turn dw-flags on. Returns what to tell the student."""
+    try:
+        with open(KEY_FILE) as f:
+            old = json.load(f).get("token") or ""
+    except (OSError, ValueError):
+        old = ""
+    url = "https://" + server.split("://", 1)[-1].rstrip("/")
+    ca = ROOT_FILE if os.path.exists(ROOT_FILE) else ""
+    note = ""
+    try:
+        try:
+            token = ask_for_key(url, box, old, ca)
+        except urllib.error.URLError as err:
+            if not not_trusted(err):
+                raise
+            note = f"\nRange root saved for ForgeRange only. Fingerprint: {fetch_root(server)}"
+            ca = ROOT_FILE
+            token = ask_for_key(url, box, old, ca)
+    except urllib.error.HTTPError as err:
+        try:
+            detail = json.loads(err.read().decode()).get("detail")
+        except ValueError:
+            detail = None
+        return f"No flag key ({err.code}): {detail or err.reason}"
+    except (OSError, ValueError, KeyError) as err:
+        # Registering worked, and that is what matters: this is only the backup.
+        return f"No flag key: {err}. Everything else is fine. Tell your teacher."
+
+    handle = os.open(KEY_FILE + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        json.dump({"url": url, "token": token, "ca": ca}, f)
+    os.replace(KEY_FILE + ".new", KEY_FILE)
+    try:
+        subprocess.run(["systemctl", "enable", "dw-flags.service"], capture_output=True, timeout=30, check=False)
+        done = subprocess.run(["systemctl", "restart", "dw-flags.service"], capture_output=True, text=True,
+                              timeout=30, check=False)
+        problem = done.stderr.strip() if done.returncode else ""
+    except (OSError, subprocess.SubprocessError) as err:
+        problem = str(err)
+    if problem:
+        return f"Flag key saved, but dw-flags did not start: {problem}" + note
+    return "Flag key saved (only root can read it). dw-flags is on." + note
+
+
 def show() -> None:
     for name in ("asset-name", "side", "team", "marker"):
         path = os.path.join(STATE_DIR, name)
@@ -243,6 +330,7 @@ def show() -> None:
                 print(f"{name:11} {f.read().strip()}")
         except OSError:
             print(f"{name:11} (none)")
+    print(f"{'flag key':11} {'yes' if os.path.exists(KEY_FILE) else '(none)'}")
 
 
 def main() -> None:
@@ -283,6 +371,8 @@ def main() -> None:
     else:
         print(f"Zone: {answer.get('zone')}")
     print(f"Services sent: {answer.get('services', 0)}. Run dw-register again after you add one.")
+    if answer.get("side") == "blue":
+        print(get_key(server, box))
     finish_site(answer)
 
 
