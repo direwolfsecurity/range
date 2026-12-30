@@ -1,5 +1,5 @@
 Package: direwolf-register
-Version: 0.2.1
+Version: 0.3.0
 Architecture: all
 Maintainer: Dire Wolf Security <range@direwolfsecurity.com>
 Depends: python3 (>= 3.9), iproute2
@@ -10,4 +10,6 @@ Description: add this server to the Dire Wolf range inventory
  dw-register sends this box's name, OS, addresses and listening services to
  ForgeRange. The box joins the range inventory and the team whose company
  network it comes from (no code needed; a one-time code also works). It keeps the team's marker in /etc/direwolf/marker
- for other range packages to plant. No password, token or key is stored.
+ for other range packages to plant. It also gets a key that only root can read
+ and that is only good for this box's own event flags: dw-flags uses it to fetch
+ them when the team's Proxmox server can't write them.
